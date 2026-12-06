@@ -26,6 +26,7 @@ function renderEndpoint(button,device){
  button.replaceChildren(node("span",device.name),resultPill(state,label));
 }
 let selected,snapshot;
+const endpointNames=new Intl.Collator(undefined,{sensitivity:"base",numeric:true});
 el("logout").onclick=async()=>{await fetch("/api/logout",{method:"POST",headers:{"Content-Type":"application/json"},body:"{}"});location.replace("/login")};
 function paint(){
  el("unifi").textContent="UniFi · "+snapshot.unifi.state;
@@ -48,9 +49,10 @@ function paint(){
  el("mode").textContent=snapshot.dry_run?"Dry run":"Live";el("version").textContent="v"+snapshot.version;
  const nav=el("devices");
  for(const b of Array.from(nav.children)){if(!snapshot.devices.some(d=>d.name===b.dataset.name))b.remove()}
- for(const item of snapshot.devices){
+ for(const [index,item] of snapshot.devices.entries()){
   let b=Array.from(nav.children).find(n=>n.dataset.name===item.name);
-  if(!b){b=node("button","");b.dataset.name=item.name;b.onclick=()=>{selected=item.name;paint()};nav.append(b)}
+  if(!b){b=node("button","");b.dataset.name=item.name;b.onclick=()=>{selected=item.name;paint()}}
+  if(nav.children[index]!==b)nav.insertBefore(b,nav.children[index]||null);
   renderEndpoint(b,item);b.setAttribute("aria-pressed",item.name===selected)
  }
  el("title").textContent=d.name;el("status").replaceChildren(node("span",d.status,"badge "+d.status));
@@ -79,7 +81,8 @@ function paint(){
  }));
 }
 async function refresh(){
- try{const r=await fetch("/api/status",{signal:AbortSignal.timeout(8000)});if(r.status===401){location.replace("/login");return}if(!r.ok)throw Error();snapshot=await r.json();paint();el("notice").textContent=""}
+ try{const r=await fetch("/api/status",{signal:AbortSignal.timeout(8000)});if(r.status===401){location.replace("/login");return}if(!r.ok)throw Error();snapshot=await r.json();
+  snapshot.devices.sort((a,b)=>endpointNames.compare(a.name,b.name));paint();el("notice").textContent=""}
  catch{el("notice").textContent="Connection lost · displaying last received state"}
  finally{setTimeout(refresh,2000)}
 }

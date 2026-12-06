@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.6.7
+
+1. Sort dashboard endpoints, the Settings endpoint list, and the PoE switch dropdown alphabetically, including natural ordering for numbered devices. [PR #19](https://github.com/StealthCat/PortWatch/pull/19)
+
 ## 1.6.6
 
 1. Keep endpoint probes, live results, and failure notifications running when automatic PoE resets are disabled. [PR #18](https://github.com/StealthCat/PortWatch/pull/18)
