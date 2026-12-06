@@ -11,6 +11,7 @@ from functools import lru_cache
 from pathlib import Path
 import socket
 import ssl
+import struct
 import sqlite3
 import subprocess
 import sys
@@ -177,6 +178,10 @@ def resolve_check(c, host=None):
     c = dict(c)
     if c.get("type") == "tcp":
         c.setdefault("host", host)
+    elif c.get("type") == "dns":
+        c.setdefault("host", host)
+        c.setdefault("port", 53)
+        c.setdefault("record", "A")
     elif c.get("type") == "http" and "url" not in c:
         c["url"] = check_url(c, host)
         for key in ("scheme", "port", "path"):
@@ -243,6 +248,18 @@ def validate_check(c, at="check", host=None):
                 raise ValueError("missing TCP host")
         elif not host:
             raise ValueError("missing TCP host")
+    elif kind == "dns":
+        fields(c, "type timeout_seconds host port name record contains match")
+        if "port" in c:
+            positive(need(c, "port", int, at), "DNS port", 65535)
+        if "host" in c:
+            if not need(c, "host", str, at).strip():
+                raise ValueError("missing DNS server host")
+        elif not host:
+            raise ValueError("missing DNS server host")
+        dns_name(need(c, "name", str, at), at)
+        if "record" in c and need(c, "record", str, at) not in DNS_RECORDS:
+            raise ValueError(f"{at}: record must be one of {', '.join(DNS_RECORDS)}")
     else:
         raise ValueError("unknown check type")
     if "wire" in c and (c["wire"] != "rdp-negotiate" or "send" in c):
@@ -278,6 +295,126 @@ def matches(check, text):
     return all(hits) if rule["mode"] == "all" else any(hits)
 
 
+DNS_RECORDS = dict(A=1, NS=2, CNAME=5, SOA=6, PTR=12, MX=15, TXT=16, AAAA=28, SRV=33)
+DNS_RCODES = {1: "FORMERR", 2: "SERVFAIL", 3: "NXDOMAIN", 4: "NOTIMP", 5: "REFUSED"}
+
+
+def dns_name(value, where="check"):
+    """Encode a query name as DNS labels, rejecting anything a server would not accept."""
+    labels = value.strip().rstrip(".").split(".") if isinstance(value, str) else []
+    ok = labels and len(".".join(labels)) <= 253 and all(
+        1 <= len(label) <= 63 and label.isascii() and label.replace("-", "").replace("_", "").isalnum()
+        for label in labels)
+    if not ok:
+        raise ValueError(f"{where}: enter the name to query, for example example.com")
+    return b"".join(bytes([len(label)]) + label.encode() for label in labels) + b"\0"
+
+
+def dns_read_name(data, at):
+    """Return (name, offset after it), following compression pointers a bounded number of times."""
+    labels, after, hops = [], None, 0
+    while True:
+        size = data[at]
+        if size & 0xC0 == 0xC0:
+            if after is None:
+                after = at + 2
+            at = (size & 0x3F) << 8 | data[at + 1]
+            hops += 1
+            if hops > 64:
+                raise ValueError("DNS name loops")
+        elif size & 0xC0:
+            raise ValueError("bad DNS label")
+        elif size == 0:
+            return ".".join(labels) or ".", at + 1 if after is None else after
+        else:
+            labels.append(data[at + 1:at + 1 + size].decode("ascii", errors="replace"))
+            at += 1 + size
+
+
+def dns_answers(data, question):
+    """Check a reply against the question and render its answer records as text lines."""
+    try:
+        flags, asked, count = struct.unpack("!HHH", data[2:8])
+        if not flags & 0x8000 or asked != 1 or data[12:12 + len(question)].lower() != question.lower():
+            raise ValueError("not a reply to this DNS query")
+        code = flags & 0xF
+        if code:
+            return "DNS " + DNS_RCODES.get(code, f"error {code}"), ""
+        names = {number: label for label, number in DNS_RECORDS.items()}
+        at, lines = 12 + len(question), []
+        for _ in range(count):
+            owner, at = dns_read_name(data, at)
+            kind, _, _, size = struct.unpack("!HHIH", data[at:at + 10])
+            at, end = at + 10, at + 10 + size
+            if end > len(data):
+                raise ValueError("truncated DNS record")
+            body = data[at:end]
+            if kind in (1, 28) and size == (4 if kind == 1 else 16):
+                value = socket.inet_ntop(socket.AF_INET if kind == 1 else socket.AF_INET6, body)
+            elif kind in (2, 5, 12):
+                value = dns_read_name(data, at)[0]
+            elif kind == 15:
+                value = f"{struct.unpack('!H', body[:2])[0]} {dns_read_name(data, at + 2)[0]}"
+            elif kind == 33:
+                value = "%d %d %d " % struct.unpack("!HHH", body[:6]) + dns_read_name(data, at + 6)[0]
+            elif kind == 6:
+                primary, after = dns_read_name(data, at)
+                mailbox, after = dns_read_name(data, after)
+                value = f"{primary} {mailbox} {struct.unpack('!I', data[after:after + 4])[0]}"
+            elif kind == 16:
+                parts, i = [], 0
+                while i < size:
+                    parts.append(body[i + 1:i + 1 + body[i]].decode("utf-8", errors="replace"))
+                    i += 1 + body[i]
+                value = " ".join(f'"{part}"' for part in parts)
+            else:
+                value = body.hex()
+            lines.append(f"{owner} {names.get(kind, f'TYPE{kind}')} {value}")
+            at = end
+    except (IndexError, struct.error) as exc:
+        raise ValueError("malformed DNS reply") from exc
+    return ("ok" if lines else "no DNS answer"), "\n".join(lines)
+
+
+def dns_query(c):
+    """Ask the endpoint's DNS server one question; return (result, answer text).
+
+    UDP first, resent each second until the timeout so one lost datagram is not an outage,
+    then TCP when the server marks the reply truncated.
+    """
+    question = dns_name(c["name"]) + struct.pack("!HH", DNS_RECORDS[c["record"]], 1)
+    ident = os.urandom(2)
+    packet = ident + struct.pack("!HHHHH", 0x0100, 1, 0, 0, 0) + question
+    timeout, started = c["timeout_seconds"], time.monotonic()
+    family, _, _, _, address = socket.getaddrinfo(c["host"], c["port"], type=socket.SOCK_DGRAM)[0]
+    reply = None
+    with socket.socket(family, socket.SOCK_DGRAM) as conn:
+        conn.connect(address)
+        while reply is None:
+            left = timeout - (time.monotonic() - started)
+            if left <= 0:
+                raise TimeoutError("no DNS reply")
+            conn.send(packet)
+            conn.settimeout(min(1, left))
+            try:
+                while reply is None:
+                    data = conn.recv(4096)
+                    if data[:2] == ident:
+                        reply = data
+            except socket.timeout:
+                pass
+    if len(reply) > 3 and reply[2] & 0x02:
+        left = max(0.1, timeout - (time.monotonic() - started))
+        with socket.create_connection((c["host"], c["port"]), left) as conn:
+            conn.sendall(struct.pack("!H", len(packet)) + packet)
+            reader = conn.makefile("rb")
+            size = reader.read(2)
+            reply = reader.read(struct.unpack("!H", size)[0]) if len(size) == 2 else b""
+        if reply[:2] != ident:
+            raise ValueError("not a reply to this DNS query")
+    return dns_answers(reply, question)
+
+
 def send_request(conn,c):
     if c.get("wire") == "rdp-negotiate":
         conn.sendall(bytes.fromhex("030000130ee000000000000100080003000000"))
@@ -298,6 +435,11 @@ def capture(c, early=False):
     def satisfied():
         return early and wanted and matches(c, raw.decode("utf-8", errors="replace"))
 
+    if c["type"] == "dns":
+        result, text = dns_query(c)
+        if result == "ok" and not matches(c, text):
+            result = "response pattern missing"
+        return dict(status=None, text=text[:16384], truncated=len(text) > 16384, result=result)
     if c["type"] == "http":
         try:
             response = client().open(c["url"], timeout=c["timeout_seconds"])
@@ -340,7 +482,7 @@ def capture(c, early=False):
 
 
 def probe(c):
-    if "match" in c:
+    if "match" in c or c["type"] == "dns":
         return capture(c, early=True)["result"]
     needle = c.get("contains", "").encode()
     timeout = c["timeout_seconds"]

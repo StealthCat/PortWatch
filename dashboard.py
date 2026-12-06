@@ -34,6 +34,9 @@ class Dashboard:
                 if c["type"] == "http":
                     name = "HTTP " + (urlsplit(c["url"]).path or "/")
                     expected = str(c["status"])
+                elif c["type"] == "dns":
+                    name = f"DNS {c['record']} {c['name']}"
+                    expected = "Answered"
                 else:
                     name = f"TCP :{c['port']}"
                     expected = "Connected"
