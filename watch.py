@@ -356,7 +356,9 @@ def run_device(cfg, d, db, token, dashboard=None):
             if dashboard and dashboard.retired:
                 dashboard.shutdown.wait()
                 return
-            resolved = dashboard.integrations.resolved if dashboard else (routes[0] if routes else "")
+            resolved = routes[0] if routes else ""
+            if dashboard and len(routes) > 1:
+                resolved = dashboard.integrations.resolved
             if resolved and target != resolved + suffix:
                 target = resolved + suffix
                 reserved = bool(db.execute("SELECT 1 FROM incidents WHERE target=? AND mode=?", (target, mode)).fetchone())
