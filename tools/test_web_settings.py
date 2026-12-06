@@ -24,7 +24,7 @@ def wait_devices(statuses):
     for _ in range(50):
         try:
             devices = api("/api/status")["devices"]
-            if {d["name"]: d["status"] for d in devices} == statuses:
+            if {d["name"]: (d["status"], d["resets_enabled"]) for d in devices} == statuses:
                 return
         except OSError:
             pass
@@ -43,16 +43,13 @@ assert config["device"] == []
 original = [dict(name="CI",site_id="00000000-0000-4000-8000-000000000001",switch_id="00000000-0000-4000-8000-000000000002",port=7,interval_seconds=5,failure_seconds=30,recovery_seconds=10,check=[])]
 original[0]["check"].append(check)
 api("/api/settings", dict(config=dict(config, device=original), revision=snapshot["revision"]))
-wait_devices({"CI": "Healthy"})
-spare = dict(original[0], name="Spare", port=8, enabled=False)
-for first, second, statuses in (
-        (True, False, {"CI": "Healthy", "Spare": "Disabled"}),
-        (False, False, {"CI": "Disabled", "Spare": "Disabled"}),
-        (False, True, {"CI": "Disabled", "Spare": "Healthy"})):
+wait_devices({"CI": ("Healthy", True)})
+spare = dict(original[0], name="Spare", port=8, check=[dict(check, status=503)])
+for first, second in ((True, False), (False, False), (False, True)):
     snapshot = api("/api/settings")
     devices = [dict(original[0], enabled=first), dict(spare, enabled=second)]
     api("/api/settings", dict(section="endpoints", config=dict(device=devices), revision=snapshot["revision"]))
-    wait_devices(statuses)
+    wait_devices({"CI": ("Healthy", first), "Spare": ("Failing", second)})
     assert api("/api/settings")["config"]["device"] == devices
 snapshot = api("/api/settings")
 api("/api/settings", dict(config=dict(config, device=[]), revision=snapshot["revision"]))

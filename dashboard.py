@@ -28,7 +28,6 @@ class Dashboard:
         self.dry_run = cfg["dry_run"]
         self.devices = {}
         for device in cfg["device"]:
-            initial_status = "Pending" if device.get("enabled", True) else "Disabled"
             checks = []
             for c in device["check"]:
                 c = resolve_check(c, device.get("host"))
@@ -55,13 +54,13 @@ class Dashboard:
                 if "match" in c:
                     rule = c["match"]
                     expected += " + " + rule["mode"] + ": " + " | ".join(rule["patterns"])
-                checks.append(dict(name=name, label=label, expected=expected, result=initial_status))
+                checks.append(dict(name=name, label=label, expected=expected, result="Pending"))
             self.devices[device["name"]] = dict(name=device["name"], site=device["site_id"], switch=device["switch_id"],
                 port=device["port"], threshold=device["failure_seconds"], since=None, reserved=False,
-                status=initial_status, checks=checks, events=[])
+                status="Pending", resets_enabled=device.get("enabled", True), checks=checks, events=[])
             mark = self.fingerprints[device["name"]] = fingerprint(device)
             view = (resume or {}).get(mark, {}).get("view")
-            if view:
+            if view and view["status"] != "Disabled":
                 # Unchanged by the reload: keep its status, countdown and history on screen.
                 self.devices[device["name"]].update(status=view["status"], since=view["since"],
                                                     reserved=view["reserved"], events=[tuple(e) for e in view["events"]])

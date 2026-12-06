@@ -113,6 +113,12 @@ class Tests(unittest.TestCase):
                         watch.monitor(dict(cfg, dry_run=dry), d, path, "key")
                     return cycle.call_count
 
+            d["enabled"] = False
+            with patch.object(watch, "reserve") as reserve:
+                for dry in (False, True):
+                    self.assertEqual(run(["bad"] * 6, dry=dry), 0)
+                reserve.assert_not_called()
+            d["enabled"] = True
             self.assertEqual(run(["bad", "ok", "bad", "bad"]), 0)
             self.assertEqual(run(["bad"] * 5, dry=True), 0)
             self.assertEqual(run(["bad"] * 6), 1)
