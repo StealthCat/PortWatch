@@ -130,6 +130,40 @@ with sync_playwright() as pw:
                 assert page.get_by_text("Unsaved changes").is_visible()
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"),name
             page.screenshot(path=str(out/f"{name}-{width}.png"),full_page=True)
+    # Sorting the editor and discovered switches must preserve the selected endpoint and port mapping.
+    switches = [dict(id="ten",name="Rack 10",ports=[]),dict(id="two",name="rack 2",ports=[
+        dict(idx=3,poe=True,name="Uplink",state="Up",clients=[])])]
+    inventory = dict(sites=[dict(id="lab",name="Lab",switches=switches)],status="Ready")
+    endpoint_cfg = dict(host="lab.test",site_id="lab",switch_id="two",port=3,
+                        interval_seconds=15,failure_seconds=180,recovery_seconds=120,check=[])
+    device_names = ["Rack 10","rack 2","Alpha"]
+    editor = dict(persisted, config=dict(persisted["config"], device=[dict(endpoint_cfg,name=n) for n in device_names]))
+    page.route("**/api/settings",lambda route: route.fulfill(json=editor))
+    page.route("**/api/inventory",lambda route: route.fulfill(json=inventory))
+    page.goto(base+"/settings")
+    name = page.get_by_label("Endpoint name")
+    page.locator("#endpointMenu strong").first.wait_for()
+    assert name.input_value()=="Alpha"
+    def menu_names():
+        return page.locator("#endpointMenu strong").all_text_contents()
+    assert menu_names()==["Alpha","rack 2","Rack 10"]
+    switch = page.get_by_role("combobox",name="PoE switch")
+    switch.locator("option",has_text="rack 2").wait_for(state="attached")
+    assert switch.locator("option").all_text_contents()==["Select poe switch","rack 2","Rack 10"]
+    assert switch.input_value()=="two"
+    switches.append(dict(id="first",name="Annex",ports=[]))
+    switch.locator("option",has_text="Annex").wait_for(state="attached")
+    assert switch.locator("option").all_text_contents()==["Select poe switch","Annex","rack 2","Rack 10"]
+    assert switch.input_value()=="two" and page.get_by_label("Switch port").input_value()=="3"
+    page.get_by_role("button",name="Rack 10",exact=False).click()
+    name.fill("Beta")
+    assert menu_names()==["Alpha","Beta","rack 2"]
+    assert page.locator("#endpointMenu [aria-current=true] strong").inner_text()=="Beta"
+    page.get_by_role("button",name="Add endpoint",exact=True).click()
+    name.fill("Aardvark")
+    assert menu_names()==["Aardvark","Alpha","Beta","rack 2"]
+    assert name.input_value()=="Aardvark"
+    page.once("dialog", lambda dialog: dialog.accept())
     # Exercise live dashboard transitions using local browser fixtures only.
     checks = [dict(name="TCP :22",label="TCP 22",expected="Connected",result="ok"),
               dict(name="DNS A resolver.example.test",label="DNS A",expected="Answered",result="timeout"),
@@ -150,7 +184,8 @@ with sync_playwright() as pw:
         assert pills.count()==3
         assert pills.evaluate_all("els => els.map(e => e.dataset.state)") == ["passed","failed","pending"]
         menu = page.get_by_role("navigation",name="Endpoints")
-        assert menu.locator("button .check-label").all_text_contents()==["Fail","Pass","Pending","Fail"]
+        assert menu.locator("button").evaluate_all("els => els.map(e => e.dataset.name)")==["Lab switch","Maintenance","Spare","Starting"]
+        assert menu.locator("button .check-label").all_text_contents()==["Fail","Fail","Pass","Pending"]
         assert pills.locator(".check-label").all_text_contents()==["TCP 22","DNS A","HTTPS 443"]
         assert endpoint.get_attribute("aria-pressed")=="true"
         assert page.locator("#checks").get_by_text("timeout").is_visible()
@@ -165,10 +200,12 @@ with sync_playwright() as pw:
         assert pills.locator(".check-label").all_text_contents()==["TCP 22"]
         assert page.locator("#checks .check-pill").count()==1
     endpoint.focus()
+    fixture["devices"].append(dict(device,name="Annex"))
     checks[1]["result"]="ok"
     checks[2]["result"]="ok"
     device["status"]="Healthy"
     endpoint.get_by_text("Pass",exact=True).wait_for()
+    assert menu.locator("button").first.get_attribute("data-name")=="Annex"
     assert endpoint.evaluate("e => e === document.activeElement")
     assert page.locator("#title").inner_text()=="Spare"
     endpoint.click()

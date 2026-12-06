@@ -172,7 +172,8 @@ function drawMapping(g,d){
   select.value=current?String(current):"";select.onchange=()=>{change(select.value);changed();drawMapping(g,d);drawMenu()};wrap.append(select);g.append(wrap)
  }
  picker("Site",d.site_id,inventory.sites.map(x=>({value:x.id,label:x.name})),v=>{d.site_id=v;d.switch_id="";d.port=0});
- const site=inventory.sites.find(x=>x.id===d.site_id),switches=site?.switches||[];
+ const site=inventory.sites.find(x=>x.id===d.site_id);
+ const switches=[...(site?.switches||[])].sort((a,b)=>nameOrder.compare(a.name,b.name));
  picker("PoE switch",d.switch_id,switches.map(x=>({value:x.id,label:x.name})),v=>{d.switch_id=v;d.port=0});
  const ports=switches.find(x=>x.id===d.switch_id)?.ports||[];
  picker("Switch port",d.port,ports.map(p=>({value:p.idx,disabled:!p.poe,label:p.idx+" · "+p.name+" · "+p.state+" · "+(p.clients.join(", ")||"Attachment unreported")+(p.poe?"":" · No PoE")})),v=>d.port=Number(v));
@@ -196,7 +197,8 @@ async function inventoryPoll(){
  }catch{ $("invStatus").textContent="Inventory unavailable";$("health").textContent="Controller status unavailable." }
  finally{setTimeout(inventoryPoll,testingSince!==undefined?1500:5000)}
 }
-let selected=0;
+let selected=-1;
+const nameOrder=new Intl.Collator(undefined,{sensitivity:"base",numeric:true});
 const openChecks=new WeakMap(), timingOpen=new WeakSet();
 function mappingSummary(d){
  if(!d.site_id||!d.switch_id||!d.port)return "";
@@ -205,7 +207,9 @@ function mappingSummary(d){
 }
 function drawMenu(){
  const menu=$("endpointMenu");menu.replaceChildren();
- state.config.device.forEach((d,i)=>{
+ const ordered=state.config.device.map((d,i)=>({d,i})).sort((a,b)=>nameOrder.compare(a.d.name,b.d.name));
+ if(!state.config.device[selected])selected=ordered[0]?.i??-1;
+ ordered.forEach(({d,i})=>{
   const item=node("button"),where=mappingSummary(d);item.type="button";item.setAttribute("aria-current",i===selected);
   const meta=node("small",(d.enabled===false?"Monitor only · ":"")+(where||"Needs a switch port")+" · "+d.check.length+(d.check.length===1?" check":" checks"));
   if(!where)meta.className="todo";
@@ -214,7 +218,6 @@ function drawMenu(){
 }
 function draw(){
  const devices=state.config.device,list=$("list");list.replaceChildren();
- selected=Math.max(0,Math.min(selected,devices.length-1));
  drawMenu();$("endpointMenu").hidden=!devices.length;
  if(!devices.length){const empty=node("p","No endpoints yet. Add one to monitor a device and the PoE port that powers it.");empty.className="empty-note";list.append(empty);return}
  const d=devices[selected],g=node("div");g.className="grid";list.append(g);
