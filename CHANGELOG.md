@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.5.0
+
+1. Discover UniFi sites, PoE switches, ports and reported wired attachments for endpoint setup. [PR #8](https://github.com/StealthCat/PortWatch/pull/8)
+2. Load an ACME server root from a PEM file and select common protocol requests for TCP checks.
+
 ## 1.4.1
 
 1. Honor **Keep existing** when changing the UniFi controller URL with a saved or environment-provided API key. [PR #7](https://github.com/StealthCat/PortWatch/pull/7)

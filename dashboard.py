@@ -110,6 +110,11 @@ class Dashboard:
                     data, content_type = page, "text/html; charset=utf-8"
                 elif self.path == "/settings":
                     data, content_type = (ROOT / "settings.html").read_bytes(), "text/html; charset=utf-8"
+                elif self.path == "/api/inventory":
+                    if not self.authorize():
+                        return
+                    self.reply(dashboard.integrations.inventory.snapshot)
+                    return
                 elif self.path == "/api/settings":
                     if not self.authorize():
                         return

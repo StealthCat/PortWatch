@@ -8,6 +8,7 @@ from contextlib import closing
 from urllib.error import HTTPError
 from urllib.parse import urlencode
 from urllib.request import Request
+from inventory import Inventory
 from watch import client
 
 QUEUE_LIMIT = 200  # Pending alerts kept while delivery is failing.
@@ -18,6 +19,7 @@ class Integrations:
     def __init__(self,path,base,key):
         self.path,self.base,self.key = path,base,key
         self.health = dict(state="Checking" if key and base else "Unconfigured", checked=None)
+        self.inventory = Inventory(base,key)
         self.push_error = ""
         with closing(self.db()) as db, db:
             db.executescript("""
@@ -120,5 +122,5 @@ class Integrations:
                 except Exception:
                     logging.exception("Integration task failed")
                 time.sleep(interval)
-        for fn,interval in [(self.heartbeat,60),(self.deliver,2)]:
+        for fn,interval in [(self.heartbeat,60),(self.inventory.poll,60),(self.deliver,2)]:
             threading.Thread(target=loop,args=(fn,interval),daemon=True).start()

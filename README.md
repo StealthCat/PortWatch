@@ -22,7 +22,7 @@ Keep credentials in the shell or an ignored .env.local. With a local override, u
 
 1. Start with the empty watch.toml or keep an existing deployment configuration. Add endpoints from Settings after signing in.
 2. Set api_base to your local Network Integration API v1 base. For UniFi OS the usual form is https://CONSOLE/proxy/network/integration/v1. In UniFi Network's Integrations section, consult the local API documentation and create an API key authorized for the port action.
-3. Find your site UUID with GET /sites under that base, then the adopted switch UUID with GET /sites/{siteId}/devices. Authenticate with the X-API-Key header. Follow pagination if needed. Use GET /sites/{siteId}/devices/{deviceId} and the switch's port map to verify the physical PoE port and attached equipment. Use the switch UUID, not the powered endpoint's UUID. One mapping per switch port.
+3. In Settings, save the controller URL and key, then select the discovered site, switch and PoE port for each endpoint.
 4. Run the commands below. Validation checks file syntax and settings and names the device and setting to correct. Dry run probes the endpoints and logs the exact port action URL upon sustained failure. It requires no controller credential and sends no controller requests.
 
 ```sh
@@ -97,6 +97,12 @@ Literal matching is case-sensitive. Enter one pattern per line. Regex supports i
 **Save monitoring settings** validates the entire draft and reloads monitoring. Existing TOML configuration seeds the editor until the first save. Subsequent starts load the saved configuration from preferences.json in the state volume. Incident reservations survive reloads. Pending timers and dashboard history restart. An empty endpoint list pauses all monitoring. Back up the state volume as sensitive data. To revert to TOML and environment credentials, stop PortWatch, move preferences.json out of the state volume, and start PortWatch.
 
 **Network** configures Docker's published IPv4/IPv6 addresses and HTTP/HTTPS ports. Download the generated compose.override.yaml into the deployment directory and run `docker compose up -d` on the host. Docker applies published-port changes when it recreates containers. Back up an existing custom override before combining settings. The generated override contains only networking values.
+
+## Inventory and request presets
+
+Save the controller API base and key first. PortWatch polls UniFi inventory at startup and every minute after a poll completes. In Settings → Endpoints select a site, switch and physical PoE port by name. The port menu includes link state and any wired clients reported by the controller. Non-PoE ports are visible but disabled. Missing client information is marked unreported. Client mapping uses the site statistics API where the controller and key permit it.
+
+TCP checks offer HTTP GET, HTTP HEAD, SSH identification, RDP negotiation, SMTP EHLO, Redis PING, FTP banner and IMAP capability presets. Selecting a preset sets the default service port; adjust it for nonstandard deployments. Test grab previews the response. Under Certificates → Automatic · ACME, select a PEM file to populate the root CA field and save to apply.
 
 ## Configure checks
 
