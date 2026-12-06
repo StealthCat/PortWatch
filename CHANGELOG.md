@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.6.9
+
+1. Add a screenshot walkthrough of endpoint monitoring and database checks and put the Docker setup instructions in first-run order. [PR #21](https://github.com/StealthCat/PortWatch/pull/21)
+
 ## 1.6.8
 
 1. Add Microsoft SQL Server, MySQL, and PostgreSQL listener checks with protocol-aware results in Test grab and scheduled monitoring. [PR #20](https://github.com/StealthCat/PortWatch/pull/20)

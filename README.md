@@ -1,22 +1,20 @@
 # PortWatch
 
-PortWatch requires a login. After starting the stack, create the first administrator once on the Docker host:
+PortWatch monitors services on devices powered by UniFi switches. When an endpoint keeps returning unexpected responses for the configured failure window, PortWatch can power-cycle its mapped PoE port. Run the Docker Compose stack on a host that stays powered during recovery.
 
-```sh
-docker compose exec portwatch python accounts.py bob
-```
+![PortWatch network overview showing nine endpoints, eight healthy, one failing, and the UniFi controller up](docs/screenshots/network-overview.png)
 
-Enter a password of at least 12 characters at the prompt. Sign in over HTTP during initial setup, or over HTTPS once configured. Existing installations also need this step when upgrading from management tokens. **Settings → Users & notifications** lets administrators add and remove users, change roles and reset passwords. Viewers can monitor the dashboard. Password and role changes revoke that user's sessions. Sessions expire after 12 hours. Ten failed sign-ins for a username from one client address pause further attempts from that address for up to five minutes; other addresses are unaffected. Preserve the state volume containing your users and sessions.
+[Start in dry-run mode](#start-in-dry-run-mode) · [Configure checks](#configure-checks) · [Set up HTTPS](#caddy-and-certificates) · [Understand recovery](#recovery-and-restart-behavior)
 
-The dashboard menu shows one overall Pass, Fail, or Pending pill per endpoint. Select an endpoint to see one pill per check in configuration order below its name in the summary card. A green check mark means passed, a red cross means failed, and a gray ellipsis means pending. Select an endpoint to see its expected responses and any failure reason.
+## Read endpoint health
+
+Select an endpoint to see which checks passed, failed, or are still pending. In this example, the database host responds to SSH on port 22 and completes a MySQL handshake on port 3306. Each row shows the expected response alongside the latest result.
+
+![Health checks showing a passing SSH banner check and a passing MySQL handshake check](docs/screenshots/health-checks.png)
 
 To monitor an endpoint without automatically rebooting it, select it in **Settings → Endpoints**, clear **Allow automatic PoE resets**, and click **Save endpoints**. Checks, dashboard results, and configured failure notifications continue. The endpoint summary shows **Automatic PoE resets off**. Re-enabling resets starts a fresh failure window. Existing PoE incident reservations still require healthy recovery before another reset. In TOML, `enabled = false` under `[[device]]` selects monitor-only behavior. Previously disabled endpoints adopt this behavior on upgrade.
 
-New deployments start with zero endpoints. **Settings → UniFi & monitoring** configures the API URL and key. The dashboard checks authenticated site listing every minute, including in dry run. An absent URL or key shows Unconfigured. Up means the controller answered with a valid site listing; PoE action permission is tested only when an actual cycle is requested.
-
 **Pushover** accepts an application token and user/group key. Enable notifications and choose a post-restart recovery deadline. PortWatch queues one failure alert per outage, one restart alert when UniFi accepts a live cycle, and one overdue alert on the first failing round after that deadline. A passing round clears the deadline. Dry-run simulations do not generate restart alerts. Pending messages survive restarts and retry with backoff for about a day. An alert Pushover refuses, for example because of an invalid token or user key, is dropped and reported on the notifications page. While delivery is failing the queue keeps the newest 200 alerts.
-
-Run a Docker Compose watchdog on a host that stays powered when a monitored device's PoE port cycles. Configure one or more devices, each mapped to one physical UniFi switch port. Each device has an independent monitoring loop.
 
 ## Start in dry-run mode
 
@@ -24,17 +22,22 @@ On a fresh clone, copy the template once with `cp -n .env.sample .env`. Git igno
 
 Keep credentials in the shell or an ignored .env.local. With a local override, use `docker compose --env-file .env --env-file .env.local up -d --force-recreate`. The ignored .env can also hold deployment credentials. Set permissions with `chmod 600 .env`.
 
-1. Start with the empty watch.toml or keep an existing deployment configuration. Add endpoints from Settings after signing in.
-2. Enter the controller hostname or IP in **Settings → UniFi & monitoring**. PortWatch uses HTTPS and checks the UniFi OS and standalone Network integration paths. Without an explicit port it also checks the standalone service on port 8443. Existing full API URLs remain valid. The controller certificate must be trusted and match the address you enter.
-3. In Settings, save the controller URL and key, then select the discovered site, switch and PoE port for each endpoint.
-4. Run the commands below. Validation checks file syntax and settings and names the device and setting to correct. Dry run probes the endpoints and logs the exact port action URL upon sustained failure. It requires no controller credential and sends no controller requests.
+Build and start the stack, then create the first administrator. Replace `admin` with your preferred username.
 
 ```sh
 docker compose build
 docker compose run --rm portwatch validate
 docker compose up -d
-docker compose logs -f portwatch
+docker compose exec portwatch python accounts.py admin
 ```
+
+Enter a password of at least 12 characters at the prompt. Sign in over HTTP during initial setup, or over HTTPS once configured. Existing installations also need this step when upgrading from management tokens. **Settings → Users & notifications** lets administrators add and remove users, change roles and reset passwords. Viewers can monitor the dashboard. Password and role changes revoke that user's sessions. Sessions expire after 12 hours. Ten failed sign-ins for a username from one client address pause further attempts from that address for up to five minutes; other addresses are unaffected. Preserve the state volume containing your users and sessions.
+
+New deployments start with zero endpoints. **Settings → UniFi & monitoring** configures the API URL and key. The dashboard checks authenticated site listing every minute, including in dry run. An absent URL or key shows Unconfigured. Up means the controller answered with a valid site listing; PoE action permission is tested only when an actual cycle is requested.
+
+1. Open **Settings → UniFi & monitoring**, enter the controller hostname or IP and API key, and leave the operating mode set to **Dry run**. PortWatch discovers the API path automatically.
+2. Under **Endpoints**, add a host, select its site, switch and physical PoE port, and add the service checks you want it to pass.
+3. Use **Test grab** to verify the response and save the endpoint. Follow `docker compose logs -f portwatch` to see check results and any proposed resets.
 
 For commissioning, point a check at a test endpoint and deliberately return an unexpected response long enough to see the dry-run decision. Restore the expected response and confirm recovery in the logs.
 
@@ -103,6 +106,10 @@ Literal matching is case-sensitive. Enter one pattern per line. Regex supports i
 **Network** configures Docker's published IPv4/IPv6 addresses and HTTP/HTTPS ports. Download the generated compose.override.yaml into the deployment directory and run `docker compose up -d` on the host. Docker applies published-port changes when it recreates containers. Back up an existing custom override before combining settings. The generated override contains only networking values.
 
 ## Inventory and request presets
+
+The MySQL preset fills in port 3306 and reads the server greeting. For a nonstandard instance, edit **Service port**. Use **Test grab** to inspect the reply before choosing a response pattern.
+
+![MySQL port check editor with a five-second timeout, a response pattern, and the Test grab button](docs/screenshots/configure-check.png)
 
 Save the controller address and key first. Under **UniFi & monitoring → Controller certificate trust**, choose **Use saved ACME root CA** when both services use the same issuer. This follows CA replacements under **Certificates**. For a separate issuer, select **Upload a CA certificate**, choose its PEM certificate or CA bundle, then save. Choose **System trust store** to remove custom trust. The controller address must match a DNS name or IP address on its certificate. For discovery diagnostics, run `docker compose logs --since=10m -f portwatch` and click **Test connection**. Each failed discovery lists the attempted routes and their DNS, TCP, TLS, HTTP, or response-format errors. Inventory errors are logged separately when discovery succeeds. PortWatch polls UniFi inventory at startup and every minute after a poll completes. In Settings → Endpoints select a site, switch and physical PoE port by name. The port menu includes link state and any wired clients reported by the controller. Non-PoE ports are visible but disabled. Missing client information is marked unreported. Client mapping uses the site statistics API where the controller and key permit it.
 
