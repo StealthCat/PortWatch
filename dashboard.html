@@ -28,7 +28,7 @@ function paint(){
   b.replaceChildren(node("span",item.name),node("small",item.status,item.status));b.setAttribute("aria-pressed",item.name===selected)
  }
  el("title").textContent=d.name;el("status").replaceChildren(node("span",d.status,"badge "+d.status));
- el("target").textContent="Switch "+d.switch+" / Port "+d.port;
+ el("target").textContent=d.location||("Switch "+d.switch+" / Port "+d.port);
  const elapsed=d.since===null?0:Math.max(0,snapshot.now-d.since);
  const pending=d.status==="Failing"&&!d.reserved;
  el("ring").style.setProperty("--arc",(pending?Math.min(100,elapsed/d.threshold*100):d.status==="Pending"?0:100)+"%");

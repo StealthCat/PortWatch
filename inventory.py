@@ -22,6 +22,7 @@ class Inventory:
     def __init__(self,base,key):
         self.base = base.rstrip("/")
         self.key = key
+        self.locations = {}
         self.snapshot = dict(sites=[], checked=None, status="Loading" if base and key else "Configure UniFi first")
 
     def get(self,path):
@@ -90,6 +91,13 @@ class Inventory:
                                           poe=isinstance(p.get("poe"),dict),clients=attached.get((mac,str(idx)),[])))
                     if any(p["poe"] for p in ports):
                         switches.append(dict(id=device["id"],name=detail.get("name") or device.get("name") or mac,ports=ports))
+            locations={}
+            for s in sites:
+                for sw in s["switches"]:
+                    for p in sw["ports"]:
+                        attachment=", ".join(p["clients"]) or "Attachment unreported"
+                        locations[s["id"],sw["id"],p["idx"]]=f'{s["name"]} / {sw["name"]} / Port {p["idx"]} · {attachment}'
+            self.locations=locations
             self.snapshot=dict(sites=sites,checked=time.time(),status="Client mapping limited" if partial else "Updated")
         except (OSError,ValueError,KeyError,TypeError):
             self.snapshot=dict(self.snapshot,status="Refresh failed · showing last inventory")
