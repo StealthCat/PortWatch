@@ -33,15 +33,25 @@ def validate(data):
     parts = urlsplit(ca)
     if not parts.hostname or parts.port == 0:
         raise ValueError("Invalid ACME server address")
-    pem = data["root"].strip()
+    pem = validate_ca_pem(data["root"])
+    return dict(enabled=data["enabled"], hostname=host, directory=ca, root=pem)
+
+
+def validate_ca_pem(value):
+    if not isinstance(value, str):
+        raise ValueError("Expected a PEM certificate")
+    pem = value.strip()
     if pem:
         if not CERT.fullmatch(pem):
             raise ValueError("Expected PEM certificates only")
-        try:
-            ssl.create_default_context(cadata=pem)
-        except ssl.SSLError as exc:
-            raise ValueError("Invalid CA certificate") from exc
-    return dict(enabled=data["enabled"], hostname=host, directory=ca, root=pem)
+        for block in pem.split("-----END CERTIFICATE-----"):
+            if block.strip():
+                try:
+                    ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT).load_verify_locations(
+                        cadata=block.strip() + "\n-----END CERTIFICATE-----")
+                except (ssl.SSLError, ValueError) as exc:
+                    raise ValueError("Invalid CA certificate") from exc
+    return pem
 
 
 def atomic_write(path, text, mode=0o644):

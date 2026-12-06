@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.5.3
+
+1. Trust a private UniFi controller CA by uploading a PEM or linking the saved ACME root CA. Apply the selection to discovery, inventory and PoE requests. [PR #11](https://github.com/StealthCat/PortWatch/pull/11)
+
 ## 1.5.2
 
 1. Save controller credentials independently of unfinished endpoint drafts. Surface controller diagnostics, allow an immediate connection check, and show probe failures beside their check. [PR #10](https://github.com/StealthCat/PortWatch/pull/10)

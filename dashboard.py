@@ -71,7 +71,8 @@ class Dashboard:
         from integrations import Integrations
         dbpath = os.getenv("STATE_DB","/state/watch.sqlite")
         users = Accounts(dbpath)
-        dashboard.integrations = Integrations(dbpath,cfg["api_base"],prefs.secret("key","UNIFI_API_KEY"))
+        dashboard.integrations = Integrations(dbpath, cfg["api_base"], prefs.secret("key", "UNIFI_API_KEY"),
+                                              prefs.controller_ca_reader(settings.read))
         dashboard.integrations.start()
 
         class Handler(BaseHTTPRequestHandler):
@@ -118,7 +119,7 @@ class Dashboard:
                 elif self.path == "/api/settings":
                     if not self.authorize():
                         return
-                    data, content_type = json.dumps(prefs.public(cfg)).encode(), "application/json"
+                    data, content_type = json.dumps(dict(prefs.public(cfg), has_acme_root=bool(settings.read()["root"]))).encode(), "application/json"
                 elif self.path == "/settings/tls":
                     data, content_type = settings_page, "text/html; charset=utf-8"
                 elif self.path == "/api/tls":
@@ -215,7 +216,7 @@ class Dashboard:
                         with dashboard.actions:
                             if dashboard.retired:
                                 raise Conflict("Settings are reloading")
-                            prefs.save(payload, cfg)
+                            prefs.save(payload, cfg, acme_root=settings.read()["root"])
                             dashboard.retired = True
                         # Replace the process after replying. Existing incident reservations survive.
                         threading.Timer(0.4, lambda: os.execv(sys.executable, [sys.executable, *sys.argv])).start()

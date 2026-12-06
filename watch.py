@@ -6,6 +6,7 @@ import json
 import logging
 import os
 import re
+from functools import lru_cache
 from pathlib import Path
 import socket
 import ssl
@@ -31,8 +32,18 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-def client():
-    return urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
+@lru_cache(maxsize=2)
+def controller_context(pem):
+    context = ssl.create_default_context()
+    context.load_verify_locations(cadata=pem)
+    return context
+
+
+def client(ca_pem=""):
+    handlers = [urllib.request.ProxyHandler({}), NoRedirect()]
+    if ca_pem:
+        handlers.append(urllib.request.HTTPSHandler(context=controller_context(ca_pem)))
+    return urllib.request.build_opener(*handlers)
 
 
 def url(value, schemes):
@@ -354,10 +365,10 @@ def release(db, target, mode):
         return db.execute("DELETE FROM incidents WHERE target=? AND mode=?", (target, mode)).rowcount
 
 
-def cycle(target, token):
+def cycle(target, token, opener=None):
     request = urllib.request.Request(target, data=b'{"action":"POWER_CYCLE"}',
                                      headers={"X-API-Key": token, "Content-Type": "application/json"})
-    with client().open(request, timeout=10) as response:
+    with (opener or client)().open(request, timeout=10) as response:
         return response.status
 
 
@@ -410,7 +421,7 @@ def run_device(cfg, d, db, token, dashboard=None):
                         LOG.warning("%s DRY RUN would cycle %s", name, target)
                     else:
                         try:
-                            status = cycle(target, token)
+                            status = cycle(target, token, dashboard.integrations.controller_client if dashboard else None)
                             action = f"Controller accepted PoE cycle (HTTP {status})"
                             LOG.warning("%s cycle accepted HTTP %s for %s", name, status, target)
                         except urllib.error.HTTPError as exc:

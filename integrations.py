@@ -17,13 +17,14 @@ MAX_TRIES = 30     # About a day of retries at the hourly ceiling.
 
 
 class Integrations:
-    def __init__(self,path,base,key):
+    def __init__(self, path, base, key, read_ca=None):
         self.path,self.base,self.key = path,base,key
         self.health = dict(state="Checking" if key and base else "Unconfigured", checked=None)
         self.check_requested = threading.Event()
         self.routes = controller_routes(base)
         self.resolved = self.routes[0] if len(self.routes)==1 else ""
-        self.inventory = Inventory(self.resolved,key)
+        self.read_ca = read_ca
+        self.inventory = Inventory(self.resolved, key, self.controller_client)
         self.push_error = ""
         with closing(self.db()) as db, db:
             db.executescript("""
@@ -32,6 +33,9 @@ class Integrations:
               CREATE TABLE IF NOT EXISTS alert_state(endpoint TEXT PRIMARY KEY, failed INTEGER, deadline REAL);
               CREATE TABLE IF NOT EXISTS push_queue(id INTEGER PRIMARY KEY, message TEXT, next REAL DEFAULT 0, tries INTEGER DEFAULT 0);
             """)
+
+    def controller_client(self):
+        return client(self.read_ca() if self.read_ca else "")
 
     def db(self):
         return sqlite3.connect(self.path,timeout=10)
@@ -92,7 +96,7 @@ class Integrations:
             for route in filter(None, candidates):
                 try:
                     req=Request(route+"/sites?limit=1",headers={"X-API-Key":self.key})
-                    with client().open(req,timeout=4) as response:
+                    with self.controller_client().open(req,timeout=4) as response:
                         payload=json.loads(response.read(1048576))
                     if isinstance(payload,dict) and isinstance(payload.get("data"),list):
                         self.resolved = self.inventory.base = route

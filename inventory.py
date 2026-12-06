@@ -33,15 +33,16 @@ def pages(get, path):
 
 
 class Inventory:
-    def __init__(self,base,key):
+    def __init__(self, base, key, opener=None):
         self.base = base.rstrip("/")
         self.key = key
+        self.opener = opener or client
         self.locations = {}
         self.snapshot = dict(sites=[], checked=None, status="Loading" if base and key else "Configure UniFi first")
 
     def get(self,path):
         req = Request(self.base+path,headers={"X-API-Key":self.key})
-        with client().open(req,timeout=8) as response:
+        with self.opener().open(req,timeout=8) as response:
             return json.load(response)
 
     def attachments(self,site):
@@ -51,7 +52,7 @@ class Inventory:
             return {}
         path = self.base.removesuffix("/integration/v1")+"/api/s/"+quote(site["internalReference"],safe="")+"/stat/sta"
         req = Request(path,headers={"X-API-Key":self.key})
-        with client().open(req,timeout=8) as response:
+        with self.opener().open(req,timeout=8) as response:
             rows=json.load(response)["data"]
         attached={}
         for row in rows:
@@ -60,7 +61,7 @@ class Inventory:
                 attached.setdefault(key,[]).append(row.get("name") or row.get("hostname") or row.get("ip") or row["mac"])
         devices_url=path.removesuffix("/stat/sta")+"/stat/device"
         try:
-            with client().open(Request(devices_url,headers={"X-API-Key":self.key}),timeout=8) as response:
+            with self.opener().open(Request(devices_url,headers={"X-API-Key":self.key}),timeout=8) as response:
                 devices=json.load(response)["data"]
         except (OSError, http.client.HTTPException, KeyError, ValueError) as exc:
             logging.warning("UniFi device attachment lookup failed: %s", api_problem(exc))
