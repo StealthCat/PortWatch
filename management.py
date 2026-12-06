@@ -56,8 +56,6 @@ class Preferences:
                         raise ValueError("Credentials must use printable characters without spaces")
                     updated[field] = value
             key = updated.get("key", os.getenv("UNIFI_API_KEY", ""))
-            if key and current["api_base"] != cfg["api_base"] and "key" not in payload:
-                raise ValueError("Re-enter or clear the API key when changing controllers")
             if not cfg["dry_run"] and not key:
                 raise ValueError("Live monitoring requires a UniFi API key")
             atomic_write(self.path, json.dumps(updated), mode=0o600)

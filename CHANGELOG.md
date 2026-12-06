@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.4.1
+
+1. Honor **Keep existing** when changing the UniFi controller URL with a saved or environment-provided API key. [PR #7](https://github.com/StealthCat/PortWatch/pull/7)
+
 ## 1.4.0
 
 1. Allow HTTP login and setup on LAN addresses while Caddy waits for a usable certificate. [PR #6](https://github.com/StealthCat/PortWatch/pull/6)

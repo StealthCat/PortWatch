@@ -17,8 +17,26 @@ class SettingsTests(unittest.TestCase):
             self.assertNotIn("secret", str(prefs.public(cfg)))
             with self.assertRaises(management.Conflict):
                 prefs.save(dict(config=cfg, revision=0), cfg)
-            with self.assertRaisesRegex(ValueError, "Re-enter"):
-                prefs.save(dict(config=dict(cfg, api_base="https://other.test/api"), revision=1), cfg)
+
+    @patch.dict("os.environ", {"UNIFI_API_KEY": "environment-key"})
+    def test_keep_existing_key_when_changing_controller(self):
+        current = dict(dry_run=False, api_base="https://old.test/api", device=[])
+        changed = dict(current, api_base="https://new.test/api")
+        for stored in (None, "stored-key"):
+            with self.subTest(stored=stored), tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp) / "preferences.json"
+                prefs = management.Preferences(path)
+                initial = dict(config=current, revision=0)
+                if stored is not None:
+                    initial["key"] = stored
+                prefs.save(initial, current)
+                # The browser omits the key field when Keep existing is selected.
+                prefs.save(dict(config=changed, revision=1), current)
+                loaded = management.Preferences(path)
+                self.assertEqual(loaded.data["config"], changed)
+                self.assertEqual(loaded.secret("key", "UNIFI_API_KEY"), stored or "environment-key")
+                self.assertEqual("key" in loaded.data, stored is not None)
+
 
     def test_match_and_capture(self):
         c = dict(type="http", url="http://device.test/", status=200, timeout_seconds=1)
