@@ -1,0 +1,30 @@
+name: PortWatch CI
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - run: python tools/check_version.py
+      - if: github.event_name == 'pull_request'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          PR: ${{ github.event.number }}
+        run: python tools/check_version.py --base "$BASE" --pr "$PR"
+      - run: python -m unittest -v
+      - run: docker compose build
+      - run: docker compose run --rm portwatch validate
+      - run: |
+          docker compose up -d
+          curl --retry 15 --retry-all-errors --retry-delay 1 -fsS http://127.0.0.1:8080/api/status | python -c "import json,sys; assert json.load(sys.stdin)['dry_run']"
+          curl --noproxy '*' -g -6 -fsS 'http://[::1]:8080/api/status' | python -c "import json,sys; assert json.load(sys.stdin)['dry_run']"
+      - if: always()
+        run: docker compose down -v

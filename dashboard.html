@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PortWatch</title>
+<style>
+:root{color-scheme:dark;font:16px system-ui,sans-serif;color:#edf6ff;background:#000;--blue:#00cdff;--edge:#185675}
+*{box-sizing:border-box}body{max-width:1500px;margin:auto;padding:0 3vw}header{height:80px;display:flex;align-items:center;gap:12px;border-bottom:1px solid var(--edge);font-size:30px;font-weight:700}header small{font-size:12px;color:#9caebe}header b{margin-left:auto}.badge{border:1px solid currentColor;border-radius:8px;padding:5px 10px;font-size:14px;color:var(--blue)}main{display:grid;grid-template-columns:minmax(220px,29%) 1fr;gap:18px;margin:24px 0}section,aside{background:linear-gradient(125deg,#091016,#020304 65%);border:1px solid var(--edge);border-radius:16px;padding:24px}article{display:grid;gap:16px;min-width:0}h1,h2{letter-spacing:-.035em;margin:0 0 16px}h1{font-size:clamp(24px,3vw,44px)}button{width:100%;display:flex;align-items:center;justify-content:space-between;gap:10px;background:none;color:inherit;font:inherit;text-align:left;padding:15px 10px;border:0;border-bottom:1px solid #192b38;cursor:pointer}button[aria-pressed=true]{background:#081927;box-shadow:inset 3px 0 var(--blue)}.Failing{color:#ffc044}.Healthy{color:#25dfca}.hero{display:flex;gap:24px;align-items:center}.ring{background:conic-gradient(var(--blue) var(--arc,0%),#152735 0);padding:8px;border-radius:50%;width:145px;aspect-ratio:1;flex:none}.dial{background:#020406;border-radius:50%;height:100%;display:grid;align-content:center;text-align:center}.dial strong{font-size:32px}.dial small,time,p{color:#aec0d1}table{width:100%;border-collapse:collapse;text-align:left}td,th,li{padding:10px 6px;border-bottom:1px solid #1b2d3b;overflow-wrap:anywhere}th{font-size:12px;color:#afc4d7;text-transform:uppercase}ul{list-style:none;padding:0;margin:0}time{margin-right:14px}#target{overflow-wrap:anywhere}#notice{color:#ffbd41}svg{color:var(--blue)}@media(max-width:760px){main{grid-template-columns:1fr}.ring{width:100px}.hero{gap:12px}section,aside{padding:15px}}
+</style>
+<header><svg aria-hidden="true" width="32" height="32" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M2 5h28v17h-6v5H8v-5H2zM8 6v5m5-5v5m5-5v5m5-5v5"/></svg>PortWatch <small id="version"></small><b class="badge" id="mode">Connecting</b></header>
+<p role="status" id="notice"></p><main><aside><h2>Devices</h2><nav id="devices"></nav></aside><article>
+<section class="hero"><div class="ring" id="ring"><div class="dial"><strong id="value">—</strong><small id="legend"></small></div></div><div><h1 id="title">Waiting for monitor</h1><span id="status"></span><p id="target"></p><small id="windowSize"></small></div></section>
+<section><h2>Health checks</h2><table><thead><tr><th>Check</th><th>Expected</th><th>Latest</th></tr></thead><tbody id="checks"></tbody></table></section>
+<section><h2>Recent activity</h2><ul id="events"></ul></section></article></main>
+<script>
+const el=id=>document.getElementById(id);
+function node(tag,text,cls){const n=document.createElement(tag);n.textContent=text;if(cls)n.className=cls;return n}
+let selected,snapshot;
+function paint(){
+ const d=snapshot.devices.find(item=>item.name===selected)||snapshot.devices[0];selected=d.name;
+ el("mode").textContent=snapshot.dry_run?"Dry run":"Live";el("version").textContent="v"+snapshot.version;
+ const nav=el("devices");
+ for(const item of snapshot.devices){
+  let b=Array.from(nav.children).find(n=>n.dataset.name===item.name);
+  if(!b){b=node("button","");b.dataset.name=item.name;b.onclick=()=>{selected=item.name;paint()};nav.append(b)}
+  b.replaceChildren(node("span",item.name),node("small",item.status,item.status));b.setAttribute("aria-pressed",item.name===selected)
+ }
+ el("title").textContent=d.name;el("status").replaceChildren(node("span",d.status,"badge "+d.status));
+ el("target").textContent="Switch "+d.switch+" / Port "+d.port;
+ const elapsed=d.since===null?0:Math.max(0,snapshot.now-d.since);
+ const pending=d.status==="Failing"&&!d.reserved;
+ el("ring").style.setProperty("--arc",(pending?Math.min(100,elapsed/d.threshold*100):d.status==="Pending"?0:100)+"%");
+ el("value").textContent=pending?Math.max(0,Math.ceil(d.threshold-elapsed))+"s":d.reserved?"Held":d.status==="Healthy"?"OK":"—";
+ el("legend").textContent=pending?"until threshold":d.reserved?"cycle reserved":"monitor";
+ el("windowSize").textContent="Failure window · "+d.threshold+"s";
+ el("checks").replaceChildren(...d.checks.map(c=>{const r=node("tr","");r.append(node("td",c.name),node("td",c.expected),node("td",c.result==="ok"?"Passed":c.result,c.result==="ok"?"Healthy":c.result==="Pending"?"":"Failing"));return r}));
+ el("events").replaceChildren(...d.events.map(([at,msg])=>{const r=node("li","");r.append(node("time",new Date(at*1000).toLocaleTimeString()),document.createTextNode(msg));return r}));
+}
+async function refresh(){
+ try{const r=await fetch("/api/status",{signal:AbortSignal.timeout(8000)});if(!r.ok)throw Error();snapshot=await r.json();paint();el("notice").textContent=""}
+ catch{el("notice").textContent="Connection lost · displaying last received state"}
+ finally{setTimeout(refresh,2000)}
+}
+refresh();
+</script></html>

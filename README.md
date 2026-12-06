@@ -1,0 +1,47 @@
+# PortWatch
+
+Open the read-only dashboard at http://localhost:8080 on the Docker host. Select a device to see its latest probe results, failure countdown, switch and port, and recent in-memory activity. Compose binds the unauthenticated dashboard to loopback. Use an SSH port forward for remote viewing, for example `ssh -L 8080:127.0.0.1:8080 user@docker-host`.
+
+Run a Docker Compose watchdog on a host that stays powered when a monitored device's PoE port cycles. Configure one or more devices, each mapped to one physical UniFi switch port. Each device has an independent monitoring loop.
+
+## Start in dry-run mode
+
+Set PORTWATCH_BIND_IPV4, PORTWATCH_BIND_IPV6 and PORTWATCH_PORT in the included .env. Defaults publish the dashboard on 127.0.0.1 and ::1, port 8080. Use addresses assigned to the Docker host for LAN access. Enter IPv6 without brackets in .env and use brackets in the browser URL, for example http://[::1]:8080. The dashboard has no login. Publish to trusted interfaces only. Recreate the container after changing a binding.
+
+Keep credentials in the shell or an ignored .env.local. With a local override, use `docker compose --env-file .env --env-file .env.local up -d --force-recreate`. Keep the checked-in .env free of secrets.
+
+1. Extract the archive, enter the portwatch directory and edit watch.toml. The repeater hostname, health path, IDs and port are examples. Use addresses reachable from the container.
+2. Set api_base to your local Network Integration API v1 base. For UniFi OS the usual form is https://CONSOLE/proxy/network/integration/v1. In UniFi Network's Integrations section, consult the local API documentation and create an API key authorized for the port action.
+3. Find your site UUID with GET /sites under that base, then the adopted switch UUID with GET /sites/{siteId}/devices. Authenticate with the X-API-Key header. Follow pagination if needed. Use GET /sites/{siteId}/devices/{deviceId} and the switch's port map to verify the physical PoE port and attached equipment. Use the switch UUID, not the powered endpoint's UUID. One mapping per switch port.
+4. Run the commands below. Validation checks file syntax and settings. Dry run probes the endpoints and logs the exact port action URL upon sustained failure. It requires no controller credential and sends no controller requests.
+
+```sh
+docker compose build
+docker compose run --rm portwatch validate
+docker compose up -d
+docker compose logs -f portwatch
+```
+
+For commissioning, point a check at a test endpoint and deliberately return an unexpected response long enough to see the dry-run decision. Restore the expected response and confirm recovery in the logs.
+
+## Enable live operation
+
+Set UNIFI_API_KEY in your shell or use the local override described above. Set dry_run = false and recreate the container. Keep the named state volume across upgrades and run a single service instance. Recreate after editing configuration. TLS verification is enabled. For a private CA, mount your PEM trust bundle read-only and set SSL_CERT_FILE to its in-container path. The bundle applies to all HTTPS calls.
+
+The controller must support the Network Integration API's Execute Port Action operation. PortWatch sends POST /sites/{siteId}/devices/{deviceId}/interfaces/ports/{portIdx}/actions with {"action":"POWER_CYCLE"}. An accepted response means the controller accepted the command. Endpoint recovery is determined independently by the probes.
+
+## Configure checks
+
+Copy a [[device]] section with its nested [[device.check]] entries for each additional port. Each HTTP check issues a GET and expects an exact status, plus an optional case-sensitive UTF-8 substring in the first MiB of the body. Redirects are evaluated as returned. Each TCP check opens a connection, optionally sends a UTF-8 string (for example send = "PING\u005cr\u005cn" in TOML), and optionally waits for literal text in the first MiB of the response. Omit contains for status-only or connect-only monitoring. Each probe has its own timeout_seconds. No proxy is used.
+
+Checks run in configuration order. Each device sleeps interval_seconds after completing a round. A round fails if any required check fails. The first failed round starts failure_seconds. A passing round clears that timer. A cycle is eligible on the first subsequent failed round at or beyond the threshold. Checks are sampled, so timing depends on poll interval and probe duration. A different check can fail on each round and still keep the device unhealthy.
+
+## Recovery and restart behavior
+
+PortWatch reserves one attempt per outage in SQLite before contacting UniFi. Continuous failures, a controller timeout, or a restart after an uncertain command cannot issue another attempt for that incident. The service rearms after all checks pass for recovery_seconds across observed rounds. Pending failure and recovery timers restart from zero when monitoring restarts. Dry-run and live reservations are separate. Inspect the controller and logs if a live attempt fails. Restore the device manually if necessary. Preserve the state volume; deleting it discards incident history and reset suppression.
+
+## Development
+
+Python 3.11+ with the standard library. Run `python -m unittest -v` from this directory. The tests exercise local HTTP and TCP fixtures, the controller request and incident behavior without touching hardware.
+
+[UniFi Network API reference](https://developer.ui.com/network/v10.0.162)

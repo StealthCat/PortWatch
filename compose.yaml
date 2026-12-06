@@ -1,0 +1,18 @@
+services:
+  portwatch:
+    build: .
+    ports:
+      - "${PORTWATCH_BIND_IPV4:-127.0.0.1}:${PORTWATCH_PORT:-8080}:8080"
+      - "[${PORTWATCH_BIND_IPV6:-::1}]:${PORTWATCH_PORT:-8080}:8080"
+    restart: unless-stopped
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    environment:
+      UNIFI_API_KEY: ${UNIFI_API_KEY:-}
+    volumes:
+      - ./watch.toml:/config/watch.toml:ro
+      - state:/state
+volumes:
+  state: {}
