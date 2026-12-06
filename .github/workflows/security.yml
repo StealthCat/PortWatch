@@ -1,0 +1,56 @@
+name: Security scans
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  schedule:
+    - cron: '21 4 * * 3'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  source:
+    name: Python security (Bandit)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - run: python3 -m venv "$RUNNER_TEMP/scanners"
+      - run: '"$RUNNER_TEMP/scanners/bin/pip" install -r .github/security/requirements.txt'
+      - run: '"$RUNNER_TEMP/scanners/bin/bandit" -r app -ll'
+
+  workflows:
+    name: Actions security (zizmor)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - run: python3 -m venv "$RUNNER_TEMP/scanners"
+      - run: '"$RUNNER_TEMP/scanners/bin/pip" install -r .github/security/requirements.txt'
+      - run: '"$RUNNER_TEMP/scanners/bin/zizmor" --offline --min-severity medium .github/workflows'
+
+  secrets:
+    name: Git history secrets (Gitleaks)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Scan Git history with redacted output
+        uses: docker://ghcr.io/gitleaks/gitleaks:v8.30.1@sha256:b109bc5f8f76a38196a3e413704fc5b9e3c32360bce4e4b603bd6f45b3721dbb
+        env:
+          GIT_CONFIG_COUNT: '1'
+          GIT_CONFIG_KEY_0: safe.directory
+          GIT_CONFIG_VALUE_0: /github/workspace
+        with:
+          args: git --log-opts=--all --redact=100 --no-banner --verbose .

@@ -99,7 +99,8 @@ class Dashboard:
             device.update(events=events[:40], since=since, reserved=reserved,
                           status="Healthy" if all(r == "ok" for r in results) else "Failing")
 
-    def serve(self, prefs, cfg, address=("0.0.0.0", 8080)):
+    # Caddy and published Docker ports reach the dashboard over the container network.
+    def serve(self, prefs, cfg, address=("0.0.0.0", 8080)):  # nosec B104
         from watch import endpoint_host, resolve_check, save_resume, validate_check, sample, with_check_ca
         dashboard = self
         page = (STATIC / "dashboard.html").read_bytes()
