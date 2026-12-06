@@ -131,25 +131,34 @@ with sync_playwright() as pw:
     device = dict(name="Lab switch",status="Failing",checks=checks,location="Lab / Port 1",
                   threshold=180,since=100,reserved=False,events=[])
     fixture = dict(admin=False,version="test",dry_run=True,now=101,unifi=dict(state="Up",checked=101),
-                   devices=[device,dict(device,name="Spare",status="Healthy",checks=checks[:1])])
+                   devices=[device,dict(device,name="Spare",status="Healthy",checks=checks[:1]),
+                        dict(device,name="Starting",status="Pending",checks=checks[2:])])
     page.route("**/api/status", lambda route: route.fulfill(json=fixture))
     for width in (1440,390):
         page.set_viewport_size(dict(width=width,height=900))
         page.goto(base+"/")
         endpoint = page.get_by_role("button", name="Lab switch", exact=False)
-        pills = endpoint.locator(".check-pill")
+        pills = page.locator(".hero").get_by_role("group",name="Individual check results").locator(".check-pill")
         pills.last.wait_for()
         assert pills.count()==3
         assert pills.evaluate_all("els => els.map(e => e.dataset.state)") == ["passed","failed","pending"]
+        menu = page.get_by_role("navigation",name="Endpoints")
+        assert menu.locator("button .check-label").all_text_contents()==["Fail","Pass","Pending"]
+        assert pills.locator(".check-label").all_text_contents()==["TCP 22","DNS A","HTTPS 443"]
         assert endpoint.get_attribute("aria-pressed")=="true"
         assert page.locator("#checks").get_by_text("timeout").is_visible()
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
         page.screenshot(path=str(out/f"endpoint-checks-{width}.png"),full_page=True)
         page.get_by_role("button", name="Spare", exact=False).click()
+        assert pills.locator(".check-label").all_text_contents()==["TCP 22"]
         assert page.locator("#checks .check-pill").count()==1
     endpoint.focus()
     checks[1]["result"]="ok"
-    endpoint.locator(".check-pill[data-state=passed]").nth(1).wait_for()
+    checks[2]["result"]="ok"
+    device["status"]="Healthy"
+    endpoint.get_by_text("Pass",exact=True).wait_for()
     assert endpoint.evaluate("e => e === document.activeElement")
     assert page.locator("#title").inner_text()=="Spare"
+    endpoint.click()
+    assert pills.evaluate_all("els => els.map(e => e.dataset.state)")==["passed"]*3
     browser.close()

@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.6.3
+
+1. Move individual check pills to the selected endpoint’s summary card and show one overall status pill per endpoint in the dashboard menu. [PR #15](https://github.com/StealthCat/PortWatch/pull/15)
+
 ## 1.6.2
 
 1. Add HTTPS GET and HEAD presets, header matching, and per-check certificate verification using system trust, a saved private CA, or an explicit override. Show TLS errors in scheduled results and Test grab. [PR #14](https://github.com/StealthCat/PortWatch/pull/14)
