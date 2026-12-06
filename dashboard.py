@@ -1,4 +1,5 @@
 """Read-only snapshots for the local dashboard."""
+import html
 import json
 import os
 from tls_settings import Settings
@@ -56,7 +57,7 @@ class Dashboard:
             device.update(events=events[:40], since=since, reserved=reserved,
                           status="Healthy" if all(r == "ok" for r in results) else "Failing")
 
-    def serve(self, prefs, cfg):
+    def serve(self, prefs, cfg, address=("0.0.0.0", 8080)):
         from watch import validate_check, sample
         dashboard = self
         page = (ROOT / "dashboard.html").read_bytes()
@@ -127,7 +128,7 @@ class Dashboard:
 
             def authorize(self):
                 if users.session(self.headers.get("Cookie","")) != ("admin",):
-                    self.send_error(403, "Administrator login required")
+                    self.refuse(403, "Administrator login required")
                     return False
                 return True
 
@@ -151,9 +152,9 @@ class Dashboard:
                         cookie = ""
                         ttl = 0
                         if self.path == "/api/login":
-                            cookie = users.login(payload.get("name"),payload.get("password"))
+                            cookie = users.login(payload.get("name"),payload.get("password"),self.source())
                             if not cookie:
-                                self.send_error(401,"Incorrect login or temporarily rate limited")
+                                self.refuse(401, "Incorrect login or temporarily rate limited")
                                 return
                             ttl = 43200
                         else:
@@ -174,7 +175,7 @@ class Dashboard:
                     if self.path == "/api/grab":
                         validate_check(payload)
                         if not prefs.grabs.acquire(blocking=False):
-                            self.send_error(429, "Another test grab is running")
+                            self.refuse(429, "Another test grab is running")
                             return
                         try:
                             result = sample(payload, grab=True)
@@ -200,13 +201,28 @@ class Dashboard:
                     else:
                         settings.save(payload)
                 except Conflict as exc:
-                    self.send_error(409, str(exc))
+                    self.refuse(409, str(exc))
                     return
                 except (ValueError, TypeError, KeyError, UnicodeError) as exc:
-                    self.send_error(400, str(exc))
+                    self.refuse(400, str(exc))
                     return
                 self.send_response(204)
                 self.end_headers()
+
+            def source(self):
+                # Caddy replaces X-Forwarded-For with the address it saw; fall back to the direct peer.
+                forwarded = self.headers.get("X-Forwarded-For", "").split(",")[-1].strip()
+                return forwarded or self.client_address[0]
+
+            def refuse(self, code, message):
+                # The reason phrase must be Latin-1, so the message travels in the UTF-8 body only.
+                body = f"<!doctype html><meta charset=\"utf-8\"><title>Error</title><p>{html.escape(message)}</p>".encode()
+                self.send_response(code)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
 
             def reply(self, value):
                 body = json.dumps(value).encode()
@@ -220,5 +236,6 @@ class Dashboard:
             def log_message(self, *args):
                 pass
 
-        server = ThreadingHTTPServer(("0.0.0.0", 8080), Handler)
+        server = ThreadingHTTPServer(address, Handler)
         threading.Thread(target=server.serve_forever, daemon=True).start()
+        return server

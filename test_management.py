@@ -25,7 +25,11 @@ class SettingsTests(unittest.TestCase):
         response = MagicMock()
         response.__enter__.return_value = response
         response.code = 200
-        response.read.return_value = b"Ready on port 7010"
+        body = b"Ready on port 7010"
+
+        def serve(stream=False):
+            response.read1.reset_mock()
+            response.read1.side_effect = iter(lambda: body, None) if stream else [body, b""]
         with patch.object(watch, "client") as client:
             client.return_value.open.return_value = response
             for mode, patterns, passed in [("some", ["bad", "Ready"], True),
@@ -34,15 +38,31 @@ class SettingsTests(unittest.TestCase):
                                            ("regex", [r"(?i)ready on port \d+"], True)]:
                 check = dict(c, match=dict(mode=mode, patterns=patterns))
                 watch.validate_check(check)
+                serve()
                 grab = watch.capture(check)
                 self.assertEqual(grab["result"] == "ok", passed)
+                serve()
                 self.assertEqual(watch.probe(check), grab["result"])
                 self.assertEqual(grab["text"], "Ready on port 7010")
+                if passed:
+                    # Monitoring stops at the first match even when the response never ends.
+                    serve(stream=True)
+                    self.assertEqual(watch.probe(check), "ok")
+                    self.assertEqual(response.read1.call_count, 1)
             response.code = 503
+            serve()
             self.assertEqual(watch.capture(check)["result"], "HTTP 503")
+            serve(stream=True)
+            self.assertEqual(watch.probe(check), "HTTP 503")
+            self.assertEqual(response.read1.call_count, 0)
         with self.assertRaisesRegex(ValueError, "regular expression"):
             watch.validate_check(dict(c, match=dict(mode="regex", patterns=["("])))
 
     def test_bindings(self):
         out = management.compose_override(dict(ipv4="127.0.0.1", ipv6="::1", http=8080, https=4443))
         self.assertIn("[::1]:4443:443", out)
+        self.assertIn('PORTWATCH_BIND_IPV6: "::1"', out)
+        for bad in (dict(ipv6='::1%x"\n    privileged: true #'), dict(ipv6="fe80::1%eth0"), dict(ipv4=5), dict(ipv6=5)):
+            with self.assertRaises(ValueError):
+                management.compose_override(dict(dict(ipv4="127.0.0.1", ipv6="::1", http=8080, https=4443), **bad))
+        self.assertNotIn("[", management.compose_override(dict(ipv4="127.0.0.1", ipv6="", http=8080, https=4443)))

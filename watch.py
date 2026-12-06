@@ -159,9 +159,19 @@ def matches(check, text):
     return all(hits) if rule["mode"] == "all" else any(hits)
 
 
-def capture(c):
-    """Collect a bounded response; a short idle gap ends a TCP banner."""
+def capture(c, early=False):
+    """Collect a bounded response; a short idle gap ends a TCP banner.
+
+    With early set (monitoring), stop at a wrong HTTP status or as soon as the rule is satisfied,
+    so a response that keeps streaming cannot turn a match into a timeout.
+    """
     status = None
+    raw = bytearray()
+    wanted = "match" in c or "contains" in c
+
+    def satisfied():
+        return early and wanted and matches(c, raw.decode("utf-8", errors="replace"))
+
     if c["type"] == "http":
         try:
             response = client().open(c["url"], timeout=c["timeout_seconds"])
@@ -169,19 +179,26 @@ def capture(c):
             response = exc
         with response:
             status = response.code
-            raw = response.read(LIMIT)
+            if early and status != c["status"]:
+                return dict(status=status, text="", truncated=False, result=f"HTTP {status}")
+            # read1 returns what has arrived instead of waiting to fill the buffer.
+            read = getattr(response, "read1", None) or response.read
+            while len(raw) < LIMIT and not satisfied():
+                chunk = read(min(8192, LIMIT - len(raw)))
+                if not chunk:
+                    break
+                raw.extend(chunk)
     else:
-        raw = bytearray()
         with socket.create_connection((c["host"], c["port"]), c["timeout_seconds"]) as conn:
             if "send" in c:
                 conn.sendall(c["send"].encode())
-            if "match" not in c and "contains" not in c:
+            if not wanted:
                 conn.settimeout(min(0.25, c["timeout_seconds"]))
-            while len(raw) < LIMIT:
+            while len(raw) < LIMIT and not satisfied():
                 try:
                     chunk = conn.recv(min(8192, LIMIT - len(raw)))
                 except socket.timeout:
-                    if raw or not ("match" in c or "contains" in c):
+                    if raw or not wanted:
                         break
                     raise
                 if not chunk:
@@ -199,7 +216,7 @@ def capture(c):
 
 def probe(c):
     if "match" in c:
-        return capture(c)["result"]
+        return capture(c, early=True)["result"]
     needle = c.get("contains", "").encode()
     timeout = c["timeout_seconds"]
     if c["type"] == "http":
@@ -344,7 +361,12 @@ def run_device(cfg, d, db, token, dashboard=None):
             if dashboard:
                 since = None if failed is None else time.time() - (time.monotonic() - failed)
                 dashboard.update(name, results, since, reserved, action)
-                dashboard.integrations.observe(target,name,all(r=="ok" for r in results),bool(action and action.startswith("Controller accepted PoE cycle")))
+                try:
+                    dashboard.integrations.observe(target, name, all(r == "ok" for r in results),
+                                                   bool(action and action.startswith("Controller accepted PoE cycle")))
+                except Exception:
+                    # Alert bookkeeping must never stop the watchdog.
+                    LOG.exception("%s alert state update failed", name)
         time.sleep(d["interval_seconds"])
 
 

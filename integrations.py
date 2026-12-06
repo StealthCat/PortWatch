@@ -5,15 +5,20 @@ import sqlite3
 import threading
 import time
 from contextlib import closing
+from urllib.error import HTTPError
 from urllib.parse import urlencode
 from urllib.request import Request
 from watch import client
+
+QUEUE_LIMIT = 200  # Pending alerts kept while delivery is failing.
+MAX_TRIES = 30     # About a day of retries at the hourly ceiling.
 
 
 class Integrations:
     def __init__(self,path,base,key):
         self.path,self.base,self.key = path,base,key
         self.health = dict(state="Checking" if key and base else "Unconfigured", checked=None)
+        self.push_error = ""
         with closing(self.db()) as db, db:
             db.executescript("""
               CREATE TABLE IF NOT EXISTS push_settings(id INTEGER PRIMARY KEY, enabled INTEGER, token TEXT, recipient TEXT, grace INTEGER);
@@ -28,7 +33,7 @@ class Integrations:
     def settings(self):
         with closing(self.db()) as db:
             enabled,token,user,grace=db.execute("SELECT enabled,token,recipient,grace FROM push_settings").fetchone()
-        return dict(enabled=bool(enabled),has_token=bool(token),has_user=bool(user),grace=grace)
+        return dict(enabled=bool(enabled),has_token=bool(token),has_user=bool(user),grace=grace,error=self.push_error)
 
     def save(self,p):
         if type(p.get("enabled")) is not bool or type(p.get("grace")) is not int or not 1<=p["grace"]<=86400:
@@ -40,6 +45,7 @@ class Integrations:
             if any(not isinstance(x,str) or len(x)>128 for x in (token,user)) or (p["enabled"] and not (token and user)):
                 raise ValueError("Pushover requires an application token and a user or group key")
             db.execute("UPDATE push_settings SET enabled=?,token=?,recipient=?,grace=?",(p["enabled"],token,user,p["grace"]))
+            self.push_error = ""
             if not p["enabled"]:
                 db.execute("DELETE FROM push_queue")
 
@@ -63,6 +69,8 @@ class Integrations:
                 deadline=None
             if enabled:
                 db.executemany("INSERT INTO push_queue(message) VALUES(?)", [(f"{name}: {msg}",) for msg in messages])
+                # Keep the newest alerts if delivery has been failing for a long time.
+                db.execute("DELETE FROM push_queue WHERE id<=(SELECT max(id) FROM push_queue)-?",(QUEUE_LIMIT,))
             db.execute("INSERT OR REPLACE INTO alert_state VALUES(?,?,?)",(endpoint,not healthy,deadline))
 
     def heartbeat(self):
@@ -88,10 +96,20 @@ class Integrations:
                 with client().open(Request("https://api.pushover.net/1/messages.json",data=body),timeout=8) as res:
                     if json.loads(res.read(65536)).get("status")!=1:
                         raise ValueError("Delivery rejected")
-            except Exception:
-                logging.warning("Pushover delivery failed; queued for retry")
-                db.execute("UPDATE push_queue SET tries=tries+1,next=? WHERE id=?",(time.time()+min(3600,30*2**min(tries,7)),ident))
+            except Exception as exc:
+                # Pushover answers 4xx (other than 429) for input it will never accept, such as an
+                # invalid token or user key. Retrying those can get the client blocked.
+                refused = isinstance(exc,HTTPError) and 400<=exc.code<500 and exc.code!=429
+                if refused or tries+1>=MAX_TRIES:
+                    self.push_error = ("Pushover rejected the last alert; check the application token and user key"
+                                       if refused else "Pushover could not be reached; an alert was dropped")
+                    logging.error("Pushover alert dropped: %s", self.push_error)
+                    db.execute("DELETE FROM push_queue WHERE id=?",(ident,))
+                else:
+                    logging.warning("Pushover delivery failed; queued for retry")
+                    db.execute("UPDATE push_queue SET tries=tries+1,next=? WHERE id=?",(time.time()+min(3600,30*2**min(tries,7)),ident))
             else:
+                self.push_error = ""
                 db.execute("DELETE FROM push_queue WHERE id=?",(ident,))
 
     def start(self):
