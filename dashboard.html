@@ -1,16 +1,6 @@
-<!doctype html>
-<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>PortWatch</title>
-<style>
-:root{color-scheme:dark;font:16px system-ui,sans-serif;color:#edf6ff;background:#000;--blue:#00cdff;--edge:#185675}
-*{box-sizing:border-box}body{max-width:1500px;margin:auto;padding:0 3vw}header{height:80px;display:flex;align-items:center;gap:12px;border-bottom:1px solid var(--edge);font-size:30px;font-weight:700}header small{font-size:12px;color:#9caebe}header b{margin-left:auto}.badge{border:1px solid currentColor;border-radius:8px;padding:5px 10px;font-size:14px;color:var(--blue)}main{display:grid;grid-template-columns:minmax(220px,29%) 1fr;gap:18px;margin:24px 0}section,aside{background:linear-gradient(125deg,#091016,#020304 65%);border:1px solid var(--edge);border-radius:16px;padding:24px}article{display:grid;gap:16px;min-width:0}h1,h2{letter-spacing:-.035em;margin:0 0 16px}h1{font-size:clamp(24px,3vw,44px)}button{width:100%;display:flex;align-items:center;justify-content:space-between;gap:10px;background:none;color:inherit;font:inherit;text-align:left;padding:15px 10px;border:0;border-bottom:1px solid #192b38;cursor:pointer}button[aria-pressed=true]{background:#081927;box-shadow:inset 3px 0 var(--blue)}.Failing{color:#ffc044}.Healthy{color:#25dfca}.hero{display:flex;gap:24px;align-items:center}.ring{background:conic-gradient(var(--blue) var(--arc,0%),#152735 0);padding:8px;border-radius:50%;width:145px;aspect-ratio:1;flex:none}.dial{background:#020406;border-radius:50%;height:100%;display:grid;align-content:center;text-align:center}.dial strong{font-size:32px}.dial small,time,p{color:#aec0d1}table{width:100%;border-collapse:collapse;text-align:left}td,th,li{padding:10px 6px;border-bottom:1px solid #1b2d3b;overflow-wrap:anywhere}th{font-size:12px;color:#afc4d7;text-transform:uppercase}ul{list-style:none;padding:0;margin:0}time{margin-right:14px}#target{overflow-wrap:anywhere}#notice{color:#ffbd41}svg{color:var(--blue)}@media(max-width:760px){main{grid-template-columns:1fr}.ring{width:100px}.hero{gap:12px}section,aside{padding:15px}}
-</style>
-<header><svg aria-hidden="true" width="32" height="32" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M2 5h28v17h-6v5H8v-5H2zM8 6v5m5-5v5m5-5v5m5-5v5"/></svg>PortWatch <small id="version"></small><a href="/settings" style="margin-left:auto;color:#00cdff;font-size:15px">Settings</a><b style="margin-left:0" class="badge" id="mode">Connecting</b><span class="badge" id="unifi"></span><button id="logout" style="width:auto">Sign out</button></header>
-<p role="status" id="notice"></p><main><aside><h2>Devices</h2><nav id="devices"></nav></aside><article>
-<section class="hero"><div class="ring" id="ring"><div class="dial"><strong id="value">—</strong><small id="legend"></small></div></div><div><h1 id="title">Waiting for monitor</h1><span id="status"></span><p id="target"></p><small id="windowSize"></small></div></section>
-<section><h2>Health checks</h2><table><thead><tr><th>Check</th><th>Expected</th><th>Latest</th></tr></thead><tbody id="checks"></tbody></table></section>
-<section><h2>Recent activity</h2><ul id="events"></ul></section></article></main>
-<script>
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Overview · PortWatch</title><link rel="stylesheet" href="/console.css"><body class="overview"><header><a class="brand" href="/" aria-label="PortWatch dashboard"><i aria-hidden="true"></i>Port<span>Watch</span></a><small id="version"></small><div class="tools"><a href="/settings">Settings</a><button id="logout">Sign out</button></div></header><main><div class="page-title"><h1>Network overview</h1><span class="badge" id="mode">Connecting</span></div><p id="notice" role="status"></p>
+<div class="metrics"><div><small>Endpoints</small><strong id="total">—</strong></div><div><small>Healthy</small><strong id="online">—</strong></div><div><small>Failing</small><strong id="offline">—</strong></div><div><small>Controller</small><strong id="unifi">UniFi</strong></div></div>
+<div class="console-grid"><aside><h2>Endpoints</h2><nav id="devices"></nav></aside><section id="empty" class="empty" hidden><div class="equipment" aria-hidden="true"><div class="switch"><div class="face"><i class="screw"></i><i class="symbol"></i><div class="ports"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div><i class="vent"></i><i class="screw"></i></div></div></div><h2>No endpoints configured</h2><a class="button" id="setup" href="/settings">Add an endpoint</a></section><article id="detail"><section class="hero"><div class="ring" id="ring"><div class="dial"><strong id="value">—</strong><small id="legend"></small></div></div><div><h2 id="title">Waiting for monitor</h2><span id="status"></span><p id="target"></p><small id="windowSize"></small></div></section><section><h2>Health checks</h2><table><thead><tr><th>Check</th><th>Expected</th><th>Latest</th></tr></thead><tbody id="checks"></tbody></table></section><section><h2>Recent activity</h2><ul id="events"></ul></section></article></div></main><script>
 const el=id=>document.getElementById(id);
 function node(tag,text,cls){const n=document.createElement(tag);n.textContent=text;if(cls)n.className=cls;return n}
 let selected,snapshot;
@@ -19,10 +9,19 @@ function paint(){
  el("unifi").textContent="UniFi · "+snapshot.unifi.state;
  el("unifi").title=snapshot.unifi.checked?"Last checked "+new Date(snapshot.unifi.checked*1000).toLocaleString():"";
  document.querySelector('a[href="/settings"]').hidden=!snapshot.admin;
- if(!snapshot.devices.length){el("devices").replaceChildren();el("title").textContent="No endpoints configured";el("target").textContent="Open Settings to add an endpoint.";el("checks").replaceChildren();el("events").replaceChildren();el("mode").textContent=snapshot.dry_run?"Dry run":"Live";return}
+ el("version").textContent="v"+snapshot.version;
+ el("total").textContent=snapshot.devices.length;
+ el("online").textContent=snapshot.devices.filter(d=>d.status==="Healthy").length;
+ el("offline").textContent=snapshot.devices.filter(d=>d.status==="Failing").length;
+ el("unifi").dataset.state=snapshot.unifi.state;
+ el("detail").hidden=!snapshot.devices.length;
+ el("empty").hidden=!!snapshot.devices.length;
+ el("setup").hidden=!snapshot.admin;
+ if(!snapshot.devices.length){el("devices").replaceChildren();el("title").textContent="No endpoints configured";el("checks").replaceChildren();el("events").replaceChildren();el("mode").textContent=snapshot.dry_run?"Dry run":"Live";return}
  const d=snapshot.devices.find(item=>item.name===selected)||snapshot.devices[0];selected=d.name;
  el("mode").textContent=snapshot.dry_run?"Dry run":"Live";el("version").textContent="v"+snapshot.version;
  const nav=el("devices");
+ for(const b of Array.from(nav.children)){if(!snapshot.devices.some(d=>d.name===b.dataset.name))b.remove()}
  for(const item of snapshot.devices){
   let b=Array.from(nav.children).find(n=>n.dataset.name===item.name);
   if(!b){b=node("button","");b.dataset.name=item.name;b.onclick=()=>{selected=item.name;paint()};nav.append(b)}

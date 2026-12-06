@@ -66,6 +66,7 @@ class Dashboard:
         settings = Settings(os.getenv("PORTWATCH_PROXY_DIR", "/managed"),
                             os.getenv("PORTWATCH_HTTPS_PORT", "443"))
 
+        settings.watch()
         from accounts import Accounts
         from integrations import Integrations
         dbpath = os.getenv("STATE_DB","/state/watch.sqlite")
@@ -75,6 +76,14 @@ class Dashboard:
 
         class Handler(BaseHTTPRequestHandler):
             def do_GET(self):
+                if self.path == "/console.css":
+                    css = (ROOT/"console.css").read_bytes()
+                    self.send_response(200)
+                    self.send_header("Content-Type","text/css")
+                    self.send_header("Content-Length",str(len(css)))
+                    self.end_headers()
+                    self.wfile.write(css)
+                    return
                 role = users.session(self.headers.get("Cookie",""))
                 if self.path != "/login" and not role:
                     if self.path.startswith("/api/"):
@@ -110,7 +119,7 @@ class Dashboard:
                 elif self.path == "/api/tls":
                     if not self.authorize():
                         return
-                    data, content_type = json.dumps(settings.read()).encode(), "application/json"
+                    data, content_type = json.dumps(settings.public()).encode(), "application/json"
                 elif self.path == "/api/status":
                     with dashboard.lock:
                         data = json.dumps(dict(admin=role==("admin",), unifi=dashboard.integrations.health, version=VERSION, dry_run=dashboard.dry_run,

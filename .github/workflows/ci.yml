@@ -33,5 +33,15 @@ jobs:
         run: python tools/test_web_settings.py
       - name: Issue a certificate from an isolated test ACME server
         run: bash tools/test_acme.sh
+      - name: Serve the uploaded certificate and redirect after readiness
+        run: bash tools/test_upload.sh
+      - name: Review desktop and mobile console
+        run: |
+          pip install playwright
+          python tools/test_console.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: portwatch-console
+          path: screenshots/
       - if: always()
         run: docker compose down -v

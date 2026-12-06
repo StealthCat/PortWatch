@@ -1,11 +1,4 @@
-<!doctype html>
-<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Settings · PortWatch</title>
-<style>
-:root{color-scheme:dark;font:16px system-ui,sans-serif;background:#000;color:#edf5fa;--cyan:#00cdff;--edge:#244252}*{box-sizing:border-box}body{max-width:1100px;margin:auto;padding:24px}header,nav,.row{display:flex;align-items:center;gap:12px;flex-wrap:wrap}header{justify-content:space-between;border-bottom:1px solid var(--edge)}h1,h2,h3{letter-spacing:-.035em}a{color:var(--cyan)}section,fieldset,details{background:linear-gradient(120deg,#0a1219,#030507);border:1px solid var(--edge);border-radius:12px;padding:18px;margin:14px 0}fieldset{min-width:0}label{display:grid;gap:5px;font-size:14px;color:#c2d5e3}input,textarea,select,button{font:inherit;color:inherit;background:#04080c;border:1px solid #355266;border-radius:7px;padding:9px}input,textarea,select{width:100%}textarea{min-height:72px}button,summary{cursor:pointer}button.primary,button[aria-current=true]{color:var(--cyan);border-color:#008bb2}button.remove{color:#ffbca3}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px}.wide{grid-column:1/-1}.sample{white-space:pre-wrap;overflow:auto;max-height:200px;background:#000;padding:12px;color:#abf4ff}#message{position:sticky;bottom:8px;background:#07151e;color:#b8ecff;padding:10px;border-radius:6px}#message:empty{display:none}small,p{color:#acc2d2}nav{margin-top:18px}button:focus-visible,input:focus-visible{outline:2px solid var(--cyan)}[hidden]{display:none!important}
-</style>
-<header><h1>Settings</h1><a href="/">Dashboard</a></header>
-
-<main hidden id="main"><nav aria-label="Settings"><button data-tab="endpoints">Endpoints</button><button data-tab="controller">UniFi & monitoring</button><button data-tab="network">Network</button><a href="/settings/accounts">Users & notifications</a><a href="/settings/tls">TLS & ACME</a></nav>
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Settings · PortWatch</title><link rel="stylesheet" href="/console.css"><body class="settings"><header><a class="brand" href="/" aria-label="PortWatch dashboard"><i aria-hidden="true"></i>Port<span>Watch</span></a><a class="back" href="/">← Overview</a></header><main hidden id="main"><h1>Settings</h1><nav aria-label="Settings"><button data-tab="endpoints">Endpoints</button><button data-tab="controller">UniFi & monitoring</button><button data-tab="network">Network</button><a href="/settings/accounts">Users & notifications</a><a href="/settings/tls">Certificates</a></nav>
 <section id="endpoints"><div class="row"><h2>Endpoints</h2><button id="add">Add endpoint</button></div><div id="list"></div></section>
 <section id="controller" hidden><h2>UniFi & monitoring</h2><div class="grid"><label class="wide">Controller API base<input id="base"></label>
 <label>Operating mode<select id="dry"><option value="true">Dry run</option><option value="false">Live PoE cycling</option></select></label>
@@ -29,7 +22,7 @@ function field(parent,obj,key,label,opts={}){
  return input;
 }
 async function request(path,body){
- if(!isSecureContext)throw Error("Use HTTPS or localhost through an SSH tunnel to manage PortWatch.");
+ 
  const response=await fetch(path,{method:body===undefined?"GET":"POST",headers:{"Content-Type":"application/json"},body:body===undefined?undefined:JSON.stringify(body)});
  if(!response.ok){const doc=new DOMParser().parseFromString(await response.text(),"text/html");throw Error(doc.querySelector("p")?.textContent||"Request failed")}
  return response.status===204?null:response.json()
@@ -74,7 +67,7 @@ const loadSettings=guarded(async()=>{state=await request("/api/settings");$("bas
 loadSettings();
 $("add").onclick=()=>{state.config.device.push(endpoint());changed();draw()};
 $("controller").oninput=changed;
-$("save").onclick=guarded(async()=>{const cfg=structuredClone(state.config);cfg.api_base=$("base").value;cfg.dry_run=$("dry").value==="true";for(const d of cfg.device)d.check=d.check.map(clean);
+$("save").onclick=guarded(async()=>{const cfg=JSON.parse(JSON.stringify(state.config));cfg.api_base=$("base").value;cfg.dry_run=$("dry").value==="true";for(const d of cfg.device)d.check=d.check.map(clean);
  if(!cfg.dry_run&&!confirm("Apply these settings with live PoE cycling enabled?"))return;
  const payload={revision:state.revision,config:cfg};if($("keyMode").value==="Replace")payload.key=$("key").value;if($("keyMode").value==="Clear")payload.key="";
  await request("/api/settings",payload);dirty=false;msg("Saved. Reloading…");setTimeout(()=>location.reload(),1200)});
