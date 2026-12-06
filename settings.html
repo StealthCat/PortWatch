@@ -1,6 +1,6 @@
 <!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Settings · PortWatch</title><link rel="stylesheet" href="/console.css"><body class="settings"><header><a class="brand" href="/" aria-label="PortWatch dashboard"><i aria-hidden="true"></i>Port<span>Watch</span></a><a class="back" href="/">← Overview</a></header><main hidden id="main"><h1>Settings</h1><nav aria-label="Settings"><button data-tab="endpoints">Endpoints</button><button data-tab="controller">UniFi & monitoring</button><button data-tab="network">Network</button><a href="/settings/accounts">Users & notifications</a><a href="/settings/tls">Certificates</a></nav>
 <section id="endpoints"><div class="row"><h2>Endpoints</h2><button id="add">Add endpoint</button></div><small id="invStatus" role="status"></small><div id="list"></div></section>
-<section id="controller" hidden><h2>UniFi & monitoring</h2><div class="grid"><label class="wide">Controller API base<input id="base"></label>
+<section id="controller" hidden><h2>UniFi & monitoring</h2><div class="grid"><label class="wide">Controller IP or hostname<input id="base" placeholder="unifi.home.arpa" spellcheck="false" autocapitalize="none"><small>API paths are detected automatically. Add a port if needed.</small></label>
 <label>Operating mode<select id="dry"><option value="true">Dry run</option><option value="false">Live PoE cycling</option></select></label>
 <label>API key action<select id="keyMode"><option>Keep existing</option><option>Replace</option><option>Clear</option></select></label>
 <label>Replacement API key<input id="key" type="password" autocomplete="new-password"></label>
@@ -92,7 +92,7 @@ function draw(){
 }
 function tab(id){for(const n of document.querySelectorAll("[data-tab]")){const active=n.dataset.tab===id;$(n.dataset.tab).hidden=!active;n.setAttribute("aria-current",active)}$("actions").hidden=id==="network"}
 for(const n of document.querySelectorAll("[data-tab]"))n.onclick=()=>tab(n.dataset.tab);
-const loadSettings=guarded(async()=>{state=await request("/api/settings");$("base").value=state.config.api_base;$("dry").value=String(state.config.dry_run);
+const loadSettings=guarded(async()=>{state=await request("/api/settings");$("base").value=state.config.api_base.replace(/^https:\/\/([^/]+)\/?$/,"$1");$("dry").value=String(state.config.dry_run);
  $("main").hidden=false;$("net").replaceChildren();for(const [key,label] of [["ipv4","IPv4 address"],["ipv6","IPv6 address"],["http","HTTP port"],["https","HTTPS port"]])field($("net"),state.network,key,label,{number:["http","https"].includes(key),local:true});
  $("key").placeholder=state.has_key?"Key configured":"No key configured";draw();tab("endpoints");msg("")});
 inventoryPoll();loadSettings();

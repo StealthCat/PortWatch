@@ -21,7 +21,7 @@ On a fresh clone, copy the template once with `cp -n .env.sample .env`. Git igno
 Keep credentials in the shell or an ignored .env.local. With a local override, use `docker compose --env-file .env --env-file .env.local up -d --force-recreate`. The ignored .env can also hold deployment credentials. Set permissions with `chmod 600 .env`.
 
 1. Start with the empty watch.toml or keep an existing deployment configuration. Add endpoints from Settings after signing in.
-2. Set api_base to your local Network Integration API v1 base. For UniFi OS the usual form is https://CONSOLE/proxy/network/integration/v1. In UniFi Network's Integrations section, consult the local API documentation and create an API key authorized for the port action.
+2. Enter the controller hostname or IP in **Settings → UniFi & monitoring**. PortWatch uses HTTPS and checks the UniFi OS and standalone Network integration paths. Without an explicit port it also checks the standalone service on port 8443. Existing full API URLs remain valid. The controller certificate must be trusted and match the address you enter.
 3. In Settings, save the controller URL and key, then select the discovered site, switch and PoE port for each endpoint.
 4. Run the commands below. Validation checks file syntax and settings and names the device and setting to correct. Dry run probes the endpoints and logs the exact port action URL upon sustained failure. It requires no controller credential and sends no controller requests.
 

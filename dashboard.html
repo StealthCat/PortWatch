@@ -13,6 +13,8 @@ function paint(){
  el("total").textContent=snapshot.devices.length;
  el("online").textContent=snapshot.devices.filter(d=>d.status==="Healthy").length;
  el("offline").textContent=snapshot.devices.filter(d=>d.status==="Failing").length;
+ el("offline").classList.toggle("quiet",el("offline").textContent==="0");
+ el("online").classList.toggle("quiet",el("online").textContent==="0");
  el("unifi").dataset.state=snapshot.unifi.state;
  el("detail").hidden=!snapshot.devices.length;
  el("empty").hidden=!!snapshot.devices.length;
