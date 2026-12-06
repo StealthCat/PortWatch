@@ -61,6 +61,25 @@ Set UNIFI_API_KEY in your shell or use the local override described above. Set d
 
 The controller must support the Network Integration API's Execute Port Action operation. PortWatch sends POST /sites/{siteId}/devices/{deviceId}/interfaces/ports/{portIdx}/actions with {"action":"POWER_CYCLE"}. An accepted response means the controller accepted the command. Endpoint recovery is determined independently by the probes.
 
+## Web settings
+
+Open **Settings** over HTTPS or localhost and unlock with the management token. **Endpoints** adds or removes monitored devices, sets the UniFi site/switch/physical PoE port and timers, and adds multiple HTTP or TCP service ports to the same device. **UniFi & monitoring** manages the controller URL, write-only API key, dry-run/live mode and management-token rotation. **TLS & ACME** opens certificate settings.
+
+For a port check, enter an HTTP URL (including its port) or a TCP host and port. Use **Test grab** before saving to see the actual status and response. Select response text to build the rule or enter it directly, then grab again to check the result. The test uses the draft check, including its optional TCP request, and never submits a PoE action. HTTP status is checked alongside the response rule.
+
+| Mode | Success condition |
+| --- | --- |
+| None | Expected HTTP status or successful TCP connection |
+| Some | Any listed literal occurs |
+| All | Every listed literal occurs, in any order |
+| Regex | One Python regular expression matches anywhere in the UTF-8 response |
+
+Literal matching is case-sensitive. Enter one pattern per line. Regex supports inline flags such as `(?i)`. Checks evaluate up to one MiB; the preview displays the first 16,384 characters. For pattern rules a TCP response ends at EOF, the size cap or a 250 ms idle gap after the first bytes. The probe runs in a deadline-limited worker.
+
+**Save monitoring settings** validates the entire draft and reloads monitoring. Existing TOML configuration seeds the editor until the first save. Subsequent starts load the saved configuration from preferences.json in the state volume. Incident reservations survive reloads. Pending timers and dashboard history restart. An empty endpoint list pauses all monitoring. Back up the state volume as sensitive data. To revert to TOML and environment credentials, stop PortWatch, move preferences.json out of the state volume, and start PortWatch.
+
+**Network** configures Docker's published IPv4/IPv6 addresses and HTTP/HTTPS ports. Download the generated compose.override.yaml into the deployment directory and run `docker compose up -d` on the host. Docker applies published-port changes when it recreates containers. Back up an existing custom override before combining settings. The generated override contains only networking values.
+
 ## Configure checks
 
 Copy a [[device]] section with its nested [[device.check]] entries for each additional port. Each HTTP check issues a GET and expects an exact status, plus an optional case-sensitive UTF-8 substring in the first MiB of the body. Redirects are evaluated as returned. Each TCP check opens a connection, optionally sends a UTF-8 string (for example send = "PING\u005cr\u005cn" in TOML), and optionally waits for literal text in the first MiB of the response. Omit contains for status-only or connect-only monitoring. Each probe has its own timeout_seconds, measured from the moment the probe starts work. A probe that cannot run, for example because of a malformed hostname, counts as a failed check. No proxy is used.

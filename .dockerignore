@@ -7,3 +7,6 @@
 
 !tls_settings.py
 !tls.html
+
+!settings.html
+!management.py

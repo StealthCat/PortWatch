@@ -7,6 +7,9 @@ services:
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
     environment:
+      PORTWATCH_BIND_IPV4: ${PORTWATCH_BIND_IPV4:-127.0.0.1}
+      PORTWATCH_BIND_IPV6: ${PORTWATCH_BIND_IPV6:-::1}
+      PORTWATCH_PORT: ${PORTWATCH_PORT:-8080}
       PORTWATCH_HTTPS_PORT: ${PORTWATCH_HTTPS_PORT:-443}
       PORTWATCH_ADMIN_TOKEN: ${PORTWATCH_ADMIN_TOKEN:-}
       UNIFI_API_KEY: ${UNIFI_API_KEY:-}

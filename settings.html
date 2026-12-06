@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Settings · PortWatch</title>
+<style>
+:root{color-scheme:dark;font:16px system-ui,sans-serif;background:#000;color:#edf5fa;--cyan:#00cdff;--edge:#244252}*{box-sizing:border-box}body{max-width:1100px;margin:auto;padding:24px}header,nav,.row{display:flex;align-items:center;gap:12px;flex-wrap:wrap}header{justify-content:space-between;border-bottom:1px solid var(--edge)}h1,h2,h3{letter-spacing:-.035em}a{color:var(--cyan)}section,fieldset,details{background:linear-gradient(120deg,#0a1219,#030507);border:1px solid var(--edge);border-radius:12px;padding:18px;margin:14px 0}fieldset{min-width:0}label{display:grid;gap:5px;font-size:14px;color:#c2d5e3}input,textarea,select,button{font:inherit;color:inherit;background:#04080c;border:1px solid #355266;border-radius:7px;padding:9px}input,textarea,select{width:100%}textarea{min-height:72px}button,summary{cursor:pointer}button.primary,button[aria-current=true]{color:var(--cyan);border-color:#008bb2}button.remove{color:#ffbca3}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px}.wide{grid-column:1/-1}.sample{white-space:pre-wrap;overflow:auto;max-height:200px;background:#000;padding:12px;color:#abf4ff}#message{position:sticky;bottom:8px;background:#07151e;color:#b8ecff;padding:10px;border-radius:6px}#message:empty{display:none}small,p{color:#acc2d2}nav{margin-top:18px}button:focus-visible,input:focus-visible{outline:2px solid var(--cyan)}[hidden]{display:none!important}
+</style>
+<header><h1>Settings</h1><a href="/">Dashboard</a></header>
+<section id="login"><label>Management token<input id="token" type="password" autocomplete="off"></label><p><button id="unlock" class="primary">Unlock settings</button></p></section>
+<main hidden id="main"><nav aria-label="Settings"><button data-tab="endpoints">Endpoints</button><button data-tab="controller">UniFi & monitoring</button><button data-tab="network">Network</button><a href="/settings/tls">TLS & ACME</a></nav>
+<section id="endpoints"><div class="row"><h2>Endpoints</h2><button id="add">Add endpoint</button></div><div id="list"></div></section>
+<section id="controller" hidden><h2>UniFi & monitoring</h2><div class="grid"><label class="wide">Controller API base<input id="base"></label>
+<label>Operating mode<select id="dry"><option value="true">Dry run</option><option value="false">Live PoE cycling</option></select></label>
+<label>API key action<select id="keyMode"><option>Keep existing</option><option>Replace</option><option>Clear</option></select></label>
+<label>Replacement API key<input id="key" type="password" autocomplete="new-password"></label>
+<label>New management token (optional)<input id="rotate" type="password" autocomplete="new-password"></label></div></section>
+<section id="network" hidden><h2>Docker host bindings</h2><div class="grid" id="net"></div><p>Download the configured override to the deployment directory, then run <code>docker compose up -d</code> to recreate the published ports. Leave IPv6 blank for IPv4 only.</p><button id="export">Download compose.override.yaml</button></section>
+<div class="row" id="actions"><button class="primary" id="save">Save monitoring settings</button><small id="dirty"></small></div></main>
+<p role="status" id="message"></p>
+<script>
+const $=id=>document.getElementById(id), msg=s=>{$("message").textContent=s};
+let state,dirty=false;
+function changed(){dirty=true;$("dirty").textContent="Unsaved changes"}
+function node(tag,text){const n=document.createElement(tag);if(text!==undefined)n.textContent=text;return n}
+function button(text,fn,cls=""){const n=node("button",text);n.type="button";n.className=cls;n.onclick=fn;return n}
+function field(parent,obj,key,label,opts={}){
+ const wrap=node("label",label), input=node(opts.choices?"select":opts.multi?"textarea":"input");
+ if(opts.choices)for(const value of opts.choices)input.add(new Option(value,value));
+ if(opts.number)input.type="number";input.value=obj[key]??"";wrap.append(input);parent.append(wrap);
+ input.oninput=()=>{obj[key]=opts.number?Number(input.value):input.value;if(!opts.local)changed();opts.onchange?.()};
+ return input;
+}
+async function request(path,body){
+ if(!isSecureContext)throw Error("Use HTTPS or localhost through an SSH tunnel to manage PortWatch.");
+ const response=await fetch(path,{method:body===undefined?"GET":"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+$("token").value},body:body===undefined?undefined:JSON.stringify(body)});
+ if(!response.ok){const doc=new DOMParser().parseFromString(await response.text(),"text/html");throw Error(doc.querySelector("p")?.textContent||"Request failed")}
+ return response.status===204?null:response.json()
+}
+const guarded=fn=>async()=>{try{await fn()}catch(e){msg(e.message)}};
+function blankCheck(type="tcp"){return type==="tcp"?{type,host:"",port:22,timeout_seconds:5}:{type,url:"http://",status:200,timeout_seconds:5}}
+function endpoint(){return {name:"New endpoint",site_id:"",switch_id:"",port:1,interval_seconds:15,failure_seconds:180,recovery_seconds:120,check:[blankCheck()]}}
+function addCheck(parent,d,c){
+ const box=node("fieldset"), grid=node("div");grid.className="grid";box.append(node("legend","Port check"),grid);parent.append(box);
+ const kind={type:c.type};field(grid,kind,"type","Protocol",{choices:["tcp","http"],onchange:()=>{d.check[d.check.indexOf(c)]=blankCheck(kind.type);draw()}});
+ if(c.type==="tcp"){field(grid,c,"host","Host");field(grid,c,"port","Service port",{number:true});field(grid,c,"send","Send on connect (optional)",{multi:true})}
+ else{field(grid,c,"url","URL including optional port");field(grid,c,"status","Expected HTTP status",{number:true})}
+ field(grid,c,"timeout_seconds","Timeout (seconds)",{number:true});
+ const rule={mode:c.match?.mode||(c.contains?"some":"none"),patterns:c.match?.patterns.join("\n")||c.contains||""};
+ const setRule=()=>{delete c.contains;delete c.match;if(rule.mode!=="none")c.match={mode:rule.mode,patterns:rule.patterns.split("\n").filter(Boolean)}};
+ field(grid,rule,"mode","Response match",{choices:["none","some","all","regex"],onchange:setRule});
+ field(grid,rule,"patterns","Patterns (one per line, or one regex)",{multi:true,onchange:setRule});
+ const row=node("p"),preview=node("pre");preview.className="sample";preview.hidden=true;
+ const grab=button("Test grab",guarded(async()=>{grab.disabled=true;preview.hidden=false;preview.textContent="Reading response…";try{
+ const response=await request("/api/grab",clean(c));preview.textContent=response.text||"(empty response)";
+ msg((response.status?"HTTP "+response.status+" · ":"")+response.result+(response.truncated?" · preview truncated":""))
+ }catch(e){preview.textContent=e.message}finally{grab.disabled=false}}));
+ row.className="row";row.append(grab,button("Use selected text",()=>{
+ const selection=window.getSelection();if(!selection.rangeCount||!preview.contains(selection.anchorNode)||!preview.contains(selection.focusNode)||!selection.toString()){msg("Select text in the captured response first.");return}
+ const text=selection.toString();rule.mode=rule.mode==="none"?"some":rule.mode;rule.patterns=rule.mode==="regex"?text:[rule.patterns,text].filter(Boolean).join("\n");setRule();changed();draw()
+ }),button("Remove check",()=>{d.check.splice(d.check.indexOf(c),1);changed();draw()},"remove"));box.append(row,preview)
+}
+function clean(c){const copy={...c};if(!copy.send)delete copy.send;return copy}
+function draw(){
+ const list=$("list");list.replaceChildren();
+ state.config.device.forEach((d,i)=>{const box=node("details");box.open=true;const title=node("summary",d.name||"New endpoint");box.append(title);const g=node("div");g.className="grid";box.append(g);
+ field(g,d,"name","Endpoint name",{onchange:()=>title.textContent=d.name});field(g,d,"site_id","UniFi site UUID");field(g,d,"switch_id","PoE switch UUID");
+ for(const [key,label] of [["port","PoE switch port"],["interval_seconds","Poll interval (s)"],["failure_seconds","Failure window (s)"],["recovery_seconds","Recovery window (s)"]])field(g,d,key,label,{number:true});
+ d.check.forEach(c=>addCheck(box,d,c));const row=node("div");row.className="row";
+ row.append(button("Add port check",()=>{d.check.push(blankCheck());changed();draw()}),button("Remove endpoint",()=>{if(confirm("Remove "+d.name+" when you save?")){state.config.device.splice(i,1);changed();draw()}},"remove"));box.append(row);list.append(box)})
+}
+function tab(id){for(const n of document.querySelectorAll("[data-tab]")){const active=n.dataset.tab===id;$(n.dataset.tab).hidden=!active;n.setAttribute("aria-current",active)}$("actions").hidden=id==="network"}
+for(const n of document.querySelectorAll("[data-tab]"))n.onclick=()=>tab(n.dataset.tab);
+$("unlock").onclick=guarded(async()=>{state=await request("/api/settings");$("base").value=state.config.api_base;$("dry").value=String(state.config.dry_run);
+ $("main").hidden=false;$("login").hidden=true;$("net").replaceChildren();for(const [key,label] of [["ipv4","IPv4 address"],["ipv6","IPv6 address"],["http","HTTP port"],["https","HTTPS port"]])field($("net"),state.network,key,label,{number:["http","https"].includes(key),local:true});
+ $("key").placeholder=state.has_key?"Key configured":"No key configured";draw();tab("endpoints");msg("")});
+$("add").onclick=()=>{state.config.device.push(endpoint());changed();draw()};
+$("controller").oninput=changed;
+$("save").onclick=guarded(async()=>{const cfg=structuredClone(state.config);cfg.api_base=$("base").value;cfg.dry_run=$("dry").value==="true";for(const d of cfg.device)d.check=d.check.map(clean);
+ if(!cfg.dry_run&&!confirm("Apply these settings with live PoE cycling enabled?"))return;
+ const payload={revision:state.revision,config:cfg};if($("keyMode").value==="Replace")payload.key=$("key").value;if($("keyMode").value==="Clear")payload.key="";
+ if($("rotate").value)payload.admin=$("rotate").value;
+ await request("/api/settings",payload);dirty=false;$("main").hidden=true;$("login").hidden=false;if(payload.admin)$("token").value=payload.admin;
+ $("rotate").value=$("key").value="";$("keyMode").selectedIndex=0;$("dirty").textContent="";msg("Saved. Monitoring is reloading; unlock again to continue.")});
+$("export").onclick=guarded(async()=>{const r=await request("/api/network",state.network);const link=node("a");link.download="compose.override.yaml";link.href=URL.createObjectURL(new Blob([r.override]));link.click();setTimeout(()=>URL.revokeObjectURL(link.href),1000)});
+window.addEventListener("beforeunload",e=>{if(dirty){e.preventDefault();e.returnValue=""}});
+</script></html>

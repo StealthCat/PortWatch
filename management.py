@@ -1,0 +1,72 @@
+"""Authenticated monitoring preferences, persisted outside the source checkout."""
+import ipaddress
+import json
+import os
+import threading
+
+from tls_settings import atomic_write
+
+
+class Conflict(ValueError):
+    pass
+
+
+class Preferences:
+    def __init__(self, path):
+        self.path = path
+        self.data = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+        self.lock = threading.Lock()
+        self.grabs = threading.BoundedSemaphore(2)
+
+    def secret(self, name, env):
+        return self.data.get(name, os.getenv(env, ""))
+
+    def public(self, cfg):
+        return dict(config=cfg, revision=self.data.get("revision", 0),
+                    has_key=bool(self.secret("key", "UNIFI_API_KEY")),
+                    network=dict(ipv4=os.getenv("PORTWATCH_BIND_IPV4", "127.0.0.1"),
+                                 ipv6=os.getenv("PORTWATCH_BIND_IPV6", "::1"),
+                                 http=int(os.getenv("PORTWATCH_PORT", "8080")),
+                                 https=int(os.getenv("PORTWATCH_HTTPS_PORT", "443"))))
+
+    def save(self, payload, current):
+        from watch import validate
+        with self.lock:
+            if payload.get("revision") != self.data.get("revision", 0):
+                raise Conflict("Settings changed. Reload settings before saving.")
+            cfg = validate(payload.get("config"))
+            updated = dict(self.data, config=cfg, revision=self.data.get("revision", 0) + 1)
+            for field in ("key", "admin"):
+                if field in payload:
+                    value = payload[field]
+                    if not isinstance(value, str) or any(not 33 <= ord(ch) <= 126 for ch in value):
+                        raise ValueError("Credentials must use printable characters without spaces")
+                    if field == "admin" and len(value) < 16:
+                        raise ValueError("Use at least 16 characters for the new management token")
+                    updated[field] = value
+            key = updated.get("key", os.getenv("UNIFI_API_KEY", ""))
+            if key and current["api_base"] != cfg["api_base"] and "key" not in payload:
+                raise ValueError("Re-enter or clear the API key when changing controllers")
+            if not cfg["dry_run"] and not key:
+                raise ValueError("Live monitoring requires a UniFi API key")
+            atomic_write(self.path, json.dumps(updated), mode=0o600)
+            self.data = updated
+
+
+def compose_override(values):
+    address4 = str(ipaddress.IPv4Address(values["ipv4"]))
+    addresses = [address4]
+    if values["ipv6"]:
+        addresses.append(f"[{ipaddress.IPv6Address(values['ipv6'])}]")
+    ports = [values["http"], values["https"]]
+    if any(type(p) is not int or not 1 <= p <= 65535 for p in ports) or ports[0] == ports[1]:
+        raise ValueError("Choose two different ports from 1 to 65535")
+    lines = ["services:", "  caddy:", "    ports: !override"]
+    for address in addresses:
+        for external, internal in zip(ports, (80, 443)):
+            lines.append(f'      - "{address}:{external}:{internal}"')
+    lines += ["  portwatch:", "    environment:"]
+    for key, value in zip(("BIND_IPV4", "BIND_IPV6", "PORT", "HTTPS_PORT"),
+                          (address4, values["ipv6"], *ports)):
+        lines.append(f'      PORTWATCH_{key}: "{value}"')
+    return "\n".join(lines) + "\n"
