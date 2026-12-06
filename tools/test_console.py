@@ -113,4 +113,32 @@ with sync_playwright() as pw:
                 assert page.get_by_text("Unsaved changes").is_visible()
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"),name
             page.screenshot(path=str(out/f"{name}-{width}.png"),full_page=True)
+    # Exercise live dashboard transitions using local browser fixtures only.
+    checks = [dict(name="TCP :22",label="TCP 22",expected="Connected",result="ok"),
+              dict(name="DNS A resolver.example.test",label="DNS A",expected="Answered",result="timeout"),
+              dict(name="HTTP /health",label="HTTPS 443",expected="200",result="Pending")]
+    device = dict(name="Lab switch",status="Failing",checks=checks,location="Lab / Port 1",
+                  threshold=180,since=100,reserved=False,events=[])
+    fixture = dict(admin=False,version="test",dry_run=True,now=101,unifi=dict(state="Up",checked=101),
+                   devices=[device,dict(device,name="Spare",status="Healthy",checks=checks[:1])])
+    page.route("**/api/status", lambda route: route.fulfill(json=fixture))
+    for width in (1440,390):
+        page.set_viewport_size(dict(width=width,height=900))
+        page.goto(base+"/")
+        endpoint = page.get_by_role("button", name="Lab switch", exact=False)
+        pills = endpoint.locator(".check-pill")
+        pills.last.wait_for()
+        assert pills.count()==3
+        assert pills.evaluate_all("els => els.map(e => e.dataset.state)") == ["passed","failed","pending"]
+        assert endpoint.get_attribute("aria-pressed")=="true"
+        assert page.locator("#checks").get_by_text("timeout").is_visible()
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        page.screenshot(path=str(out/f"endpoint-checks-{width}.png"),full_page=True)
+        page.get_by_role("button", name="Spare", exact=False).click()
+        assert page.locator("#checks .check-pill").count()==1
+    endpoint.focus()
+    checks[1]["result"]="ok"
+    endpoint.locator(".check-pill[data-state=passed]").nth(1).wait_for()
+    assert endpoint.evaluate("e => e === document.activeElement")
+    assert page.locator("#title").inner_text()=="Spare"
     browser.close()

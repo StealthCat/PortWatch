@@ -68,3 +68,24 @@ fieldset,details{min-width:0;border:1px solid var(--line);border-radius:10px;pad
 #list{min-width:0}#list>.grid label{margin:0}.row h3{margin:0;font-size:16px;font-weight:600}.endpoint-actions{margin-top:18px;justify-content:flex-end}.empty-note{margin:8px 0}
 details.check>summary,details.timing>summary{overflow-wrap:anywhere}details.timing>summary{color:var(--muted);font-weight:500}details[open]>summary{margin-bottom:10px}
 @media(max-width:760px){.endpoint-layout{grid-template-columns:1fr}.endpoint-menu{grid-template-columns:repeat(auto-fit,minmax(150px,1fr))}}
+
+#devices button{display:grid;justify-content:stretch;gap:7px;min-width:0}
+.endpoint-heading,.check-pills{display:flex;align-items:center;gap:5px}
+.endpoint-heading{justify-content:space-between;gap:10px;overflow-wrap:anywhere}
+.check-pills{flex-wrap:wrap;min-width:0}
+.check-pill{display:inline-flex;align-items:center;gap:.35em;max-width:100%;padding:2px 7px;
+ border:1px solid #647079;border-radius:99px;background:#333a40;color:#d1d7dc;font:600 12px/1.4 system-ui,sans-serif}
+.check-pill[data-state=passed]{color:#a3edd1;background:#203e34;border-color:#41745e}
+.check-pill[data-state=failed]{color:#ffc0ba;background:#492c30;border-color:#985a5d}
+.check-label{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.check-icon{font-weight:750}
+.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.health-table th:last-child{width:7rem}.health-table td{vertical-align:top}
+.check-reason{display:block;line-height:1.35;margin-top:5px;color:#ffc0ba}
+@media(max-width:620px){
+ .health-table thead{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+ .health-table tbody{display:block}
+ .health-table tr{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:5px 10px;padding:12px 0;border-bottom:1px solid var(--line)}
+ .health-table td{padding:0;border:0}.check-name{font-weight:600}.check-latest{grid-column:2;grid-row:1;max-width:9rem;text-align:right}
+ .check-expected{grid-column:1/-1;grid-row:2;color:var(--muted)}.check-expected:before{content:"Expected · "}
+}

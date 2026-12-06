@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.6.1
+
+1. Show individual check results on dashboard endpoint buttons, make the detailed results readable on phones, and date older activity entries. [PR #13](https://github.com/StealthCat/PortWatch/pull/13)
+
 ## 1.6.0
 
 1. Give each endpoint one host shared by its port checks, and keep countdowns and history for unchanged endpoints when settings are saved. [PR #12](https://github.com/StealthCat/PortWatch/pull/12)

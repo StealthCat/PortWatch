@@ -1,8 +1,31 @@
 <!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Overview · PortWatch</title><link rel="stylesheet" href="/console.css"><body class="overview"><header><a class="brand" href="/" aria-label="PortWatch dashboard"><i aria-hidden="true"></i>Port<span>Watch</span></a><small id="version"></small><div class="tools"><a href="/settings">Settings</a><button id="logout">Sign out</button></div></header><main><div class="page-title"><h1>Network overview</h1><span class="badge" id="mode">Connecting</span></div><p id="notice" role="status"></p>
 <div class="metrics"><div><small>Endpoints</small><strong id="total">—</strong></div><div><small>Healthy</small><strong id="online">—</strong></div><div><small>Failing</small><strong id="offline">—</strong></div><div><small>Controller</small><strong id="unifi">UniFi</strong><a class="metric-link" id="controllerLink" href="/settings#controller" hidden>Controller settings</a></div></div>
-<div class="console-grid"><aside id="endpointNav" hidden><h2>Endpoints</h2><nav id="devices"></nav></aside><section id="empty" class="empty" hidden><div class="equipment" aria-hidden="true"><div class="switch"><div class="face"><i class="screw"></i><i class="symbol"></i><div class="ports"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div><i class="vent"></i><i class="screw"></i></div></div></div><h2>No endpoints configured</h2><a class="button" id="setup" href="/settings#new-endpoint">Add an endpoint</a></section><article id="detail"><section class="hero"><div class="ring" id="ring"><div class="dial"><strong id="value">—</strong><small id="legend"></small></div></div><div><h2 id="title">Waiting for monitor</h2><span id="status"></span><p id="target"></p><small id="windowSize"></small></div></section><section><h2>Health checks</h2><table><thead><tr><th>Check</th><th>Expected</th><th>Latest</th></tr></thead><tbody id="checks"></tbody></table></section><section><h2>Recent activity</h2><ul id="events"></ul></section></article></div></main><script>
+<div class="console-grid"><aside id="endpointNav" hidden><h2>Endpoints</h2><nav id="devices" aria-label="Endpoints"></nav></aside><section id="empty" class="empty" hidden><div class="equipment" aria-hidden="true"><div class="switch"><div class="face"><i class="screw"></i><i class="symbol"></i><div class="ports"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div><i class="vent"></i><i class="screw"></i></div></div></div><h2>No endpoints configured</h2><a class="button" id="setup" href="/settings#new-endpoint">Add an endpoint</a></section><article id="detail"><section class="hero"><div class="ring" id="ring"><div class="dial"><strong id="value">—</strong><small id="legend"></small></div></div><div><h2 id="title">Waiting for monitor</h2><span id="status"></span><p id="target"></p><small id="windowSize"></small></div></section><section><h2>Health checks</h2><table class="health-table" aria-label="Health checks"><thead><tr><th>Check</th><th>Expected</th><th>Latest</th></tr></thead><tbody id="checks"></tbody></table></section><section><h2>Recent activity</h2><ul id="events"></ul></section></article></div></main><script>
 const el=id=>document.getElementById(id);
 function node(tag,text,cls){const n=document.createElement(tag);n.textContent=text;if(cls)n.className=cls;return n}
+function checkPill(check, compact){
+ const pending=!check.result||check.result==="Pending";
+ const passed=check.result==="ok";
+ const status=pending?"Pending":passed?"Passed":"Failed";
+ const pill=node("span","","check-pill");
+ pill.dataset.state=status.toLowerCase();
+ const icon=node("span",pending?"…":passed?"✓":"×","check-icon");
+ icon.setAttribute("aria-hidden","true");
+ pill.append(icon,node("span",compact?(check.label||check.name):status,"check-label"));
+ if(compact)pill.append(node("span"," · "+status,"sr-only"));
+ pill.title=[check.name,status,...(!pending&&!passed?[check.result]:[])].join(" · ");
+ return pill;
+}
+function renderEndpoint(button,device){
+ const signature=JSON.stringify([device.status,device.checks.map(c=>[c.name,c.label,c.result])]);
+ if(button.rendered===signature)return;
+ button.rendered=signature;
+ const heading=node("span","","endpoint-heading");
+ heading.append(node("span",device.name),node("small",device.status,device.status));
+ const pills=node("span","","check-pills");
+ pills.append(...device.checks.map(c=>checkPill(c,true)));
+ button.replaceChildren(heading,pills);
+}
 let selected,snapshot;
 el("logout").onclick=async()=>{await fetch("/api/logout",{method:"POST",headers:{"Content-Type":"application/json"},body:"{}"});location.replace("/login")};
 function paint(){
@@ -29,7 +52,7 @@ function paint(){
  for(const item of snapshot.devices){
   let b=Array.from(nav.children).find(n=>n.dataset.name===item.name);
   if(!b){b=node("button","");b.dataset.name=item.name;b.onclick=()=>{selected=item.name;paint()};nav.append(b)}
-  b.replaceChildren(node("span",item.name),node("small",item.status,item.status));b.setAttribute("aria-pressed",item.name===selected)
+  renderEndpoint(b,item);b.setAttribute("aria-pressed",item.name===selected)
  }
  el("title").textContent=d.name;el("status").replaceChildren(node("span",d.status,"badge "+d.status));
  el("target").textContent=d.location||("Switch "+d.switch+" / Port "+d.port);
@@ -39,8 +62,19 @@ function paint(){
  el("value").textContent=pending?Math.max(0,Math.ceil(d.threshold-elapsed))+"s":d.reserved?"Held":d.status==="Healthy"?"OK":"—";
  el("legend").textContent=pending?"until threshold":d.reserved?"cycle reserved":"monitor";
  el("windowSize").textContent="Failure window · "+d.threshold+"s";
- el("checks").replaceChildren(...d.checks.map(c=>{const r=node("tr","");r.append(node("td",c.name),node("td",c.expected),node("td",c.result==="ok"?"Passed":c.result,c.result==="ok"?"Healthy":c.result==="Pending"?"":"Failing"));return r}));
- el("events").replaceChildren(...d.events.map(([at,msg])=>{const r=node("li","");r.append(node("time",new Date(at*1000).toLocaleTimeString()),document.createTextNode(msg));return r}));
+ el("checks").replaceChildren(...d.checks.map(c=>{
+  const row=node("tr",""),latest=node("td","","check-latest");
+  latest.append(checkPill(c,false));
+  if(c.result&&c.result!=="ok"&&c.result!=="Pending")latest.append(node("small",c.result,"check-reason"));
+  row.append(node("td",c.name,"check-name"),node("td",c.expected,"check-expected"),latest);
+  return row;
+ }));
+ const today=new Date(snapshot.now*1000).toDateString();
+ el("events").replaceChildren(...d.events.map(([at,msg])=>{
+  const row=node("li",""),date=new Date(at*1000);
+  const time=node("time",date.toDateString()===today?date.toLocaleTimeString():date.toLocaleString());
+  time.dateTime=date.toISOString();row.append(time,document.createTextNode(msg));return row;
+ }));
 }
 async function refresh(){
  try{const r=await fetch("/api/status",{signal:AbortSignal.timeout(8000)});if(r.status===401){location.replace("/login");return}if(!r.ok)throw Error();snapshot=await r.json();paint();el("notice").textContent=""}
