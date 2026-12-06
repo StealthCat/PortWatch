@@ -25,7 +25,7 @@ function node(tag,text){const n=document.createElement(tag);if(text!==undefined)
 function button(text,fn,cls=""){const n=node("button",text);n.type="button";n.className=cls;n.onclick=fn;return n}
 function field(parent,obj,key,label,opts={}){
  const wrap=node("label",label), input=node(opts.choices?"select":opts.multi?"textarea":"input");
- if(opts.choices)for(const value of opts.choices)input.add(new Option(value,value));
+ if(opts.choices)for(const value of opts.choices)input.add(new Option(opts.labels?.[value]||value,value));
  if(opts.number)input.type="number";if(opts.placeholder)input.placeholder=opts.placeholder;input.value=obj[key]??"";wrap.append(input);parent.append(wrap);
  input.oninput=()=>{if(opts.optional&&input.value==="")delete obj[key];else obj[key]=opts.number?Number(input.value):opts.crlf?input.value.replace(/\r?\n/g,"\r\n"):input.value;if(!opts.local)changed();opts.onchange?.()};
  return input;
@@ -56,7 +56,17 @@ function checkSummary(c,d){
  const own=c.type==="tcp"?c.host:c.url;
  const where=c.type==="tcp"?(own?own+":":"port ")+c.port:own||c.scheme.toUpperCase()+(c.port?" port "+c.port:"")+" "+(c.path||"/");
  const rule=c.match?c.match.mode+" match":c.contains?"contains text":c.type==="http"?"status "+c.status:c.send||c.wire?"send and connect":"connect only";
- return [c.type==="tcp"?"TCP":own?"HTTP":"",where,rule].filter(Boolean).join(" · ");
+ return [c.type==="tcp"?"TCP":own?"HTTP":"",where,c.method==="HEAD"?"HEAD":"",rule,c.tls_trust==="unverified"?"TLS verification off":""].filter(Boolean).join(" · ");
+}
+const trustLabels={system:"System trust store",acme:"Use saved ACME root CA",unifi:"Use saved UniFi controller CA",unverified:"Skip certificate verification"};
+function switchWebScheme(c,scheme){
+ if(c.url){
+   const url=new URL(c.url);url.protocol=scheme+":";c.url=url.href;
+ }else{
+   if(c.port===(c.scheme==="https"?443:80))delete c.port;
+   c.scheme=scheme;
+ }
+ if(scheme!=="https")delete c.tls_trust;
 }
 function addCheck(parent,d,c,i){
  const box=node("details"), title=node("summary",checkSummary(c,d)), grid=node("div");grid.className="grid";box.className="check";box.append(title,grid);parent.append(box);
@@ -67,7 +77,7 @@ function addCheck(parent,d,c,i){
  const kind={type:c.type!=="http"?c.type:c.scheme||(c.url?.startsWith("https")?"https":"http")};
  field(grid,kind,"type","Protocol",{choices:["tcp","http","https","dns"],onchange:()=>{
   // Switching between HTTP and HTTPS keeps the check; other switches start a fresh one.
-  if(c.type==="http"&&c.scheme&&kind.type.startsWith("http"))c.scheme=kind.type;else d.check[d.check.indexOf(c)]=blankCheck(kind.type);draw()}});
+  if(c.type==="http"&&kind.type.startsWith("http"))switchWebScheme(c,kind.type);else d.check[d.check.indexOf(c)]=blankCheck(kind.type);draw()}});
  if(c.type==="tcp"){if("host" in c)field(grid,c,"host","Host override");field(grid,c,"port","Service port",{number:true});const presets={
  "HTTP GET":[80,"GET / HTTP/1.0\r\nConnection: close\r\n\r\n"],
  "HTTP HEAD":[80,"HEAD / HTTP/1.0\r\nConnection: close\r\n\r\n"],
@@ -76,7 +86,17 @@ function addCheck(parent,d,c,i){
  "FTP banner":[21,""],"IMAP capability":[143,"a1 CAPABILITY\r\n"]};
  const active=Object.keys(presets).find(k=>c.wire?k==="RDP negotiation":presets[k][1]&&presets[k][0]===c.port&&presets[k][1]===c.send)||"Custom";
  const choice={preset:active};
- field(grid,choice,"preset","Send preset",{choices:["Custom",...Object.keys(presets)],onchange:()=>{
+ field(grid,choice,"preset","Send preset",{choices:["Custom","HTTPS GET","HTTPS HEAD",...Object.keys(presets)],onchange:()=>{
+ if(choice.preset.startsWith("HTTPS ")){
+   const web={...blankCheck("https"),method:choice.preset.split(" ")[1],include_headers:true,timeout_seconds:c.timeout_seconds};
+   if(c.host && c.host!==d.host){
+     const host=c.host.includes(":")&&!c.host.startsWith("[")?"["+c.host+"]":c.host;
+     web.url="https://"+host+"/";delete web.scheme;delete web.path;
+   }
+   if(c.match)web.match=c.match;
+   if(c.contains)web.contains=c.contains;
+   d.check[i]=web;draw();return;
+ }
  const p=presets[choice.preset];delete c.wire;if(p){delete c.send;c.port=p[0];if(p[1]===null)c.wire="rdp-negotiate";else if(p[1])c.send=p[1]}draw()}});
  if(!c.wire)field(grid,c,"send","Send on connect (optional, lines end with CRLF)",{multi:true,crlf:true});else grid.append(node("small","Sends a binary RDP negotiation request without signing in."))}
  else if(c.type==="dns"){if("host" in c)field(grid,c,"host","Host override");
@@ -86,6 +106,17 @@ function addCheck(parent,d,c,i){
   grid.append(node("small","Asks the endpoint host this question. Healthy means it answers with at least one record."))}
  else{if("url" in c)field(grid,c,"url","URL including optional port");
   else{field(grid,c,"port","Service port",{number:true,optional:true,placeholder:c.scheme==="https"?"443":"80"});field(grid,c,"path","Path")}
+  const request={method:c.method||"GET"};
+  field(grid,request,"method","Request method",{choices:["GET","HEAD"],onchange:()=>{c.method=request.method;draw()}});
+  if(request.method==="GET"){
+    const scope={part:c.include_headers?"Headers and body":"Body"};
+    field(grid,scope,"part","Match against",{choices:["Body","Headers and body"],onchange:()=>{c.include_headers=scope.part==="Headers and body"}});
+  }else grid.append(node("small","HEAD checks match the status line and response headers."));
+  if(kind.type==="https"){
+    const trust={policy:c.tls_trust||"system"};
+    field(grid,trust,"policy","Certificate verification",{choices:Object.keys(trustLabels),labels:trustLabels,onchange:()=>{c.tls_trust=trust.policy;draw()}});
+    if(trust.policy==="unverified")grid.append(node("small","This check accepts any server certificate, including one for another hostname."));
+  }
   field(grid,c,"status","Expected HTTP status",{number:true})}
  field(grid,c,"timeout_seconds","Timeout (seconds)",{number:true});
  const rule={mode:c.match?.mode||(c.contains?"some":"none"),patterns:c.match?.patterns.join("\n")||c.contains||""};

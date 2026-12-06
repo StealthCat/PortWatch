@@ -68,6 +68,17 @@ with sync_playwright() as pw:
     page.get_by_role("button", name="Test grab").click()
     page.get_by_text("Test failed. Connection refused.", exact=False).wait_for()
     assert page.get_by_role("button", name="Use selected text").is_disabled()
+    # TLS presets switch the transport and leave the controller trust setting alone.
+    for preset, method in (("HTTPS GET","GET"), ("HTTPS HEAD","HEAD")):
+        page.get_by_role("combobox",name="Send preset").select_option(label=preset)
+        assert page.get_by_role("combobox",name="Protocol").input_value()=="https"
+        assert page.get_by_label("Request method").input_value()==method
+        assert page.get_by_label("Service port").get_attribute("placeholder")=="443"
+        policy = page.get_by_role("combobox",name="Certificate verification")
+        assert policy.input_value()=="system"
+        policy.select_option("unverified")
+        page.get_by_text("This check accepts any server certificate",exact=False).wait_for()
+        page.get_by_role("combobox",name="Protocol").select_option("tcp")
     # A DNS check asks the endpoint host a question; nothing listens on this port.
     page.get_by_role("combobox", name="Protocol").select_option("dns")
     page.get_by_label("Name to look up").fill("example.com")
