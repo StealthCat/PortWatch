@@ -100,7 +100,7 @@ Literal matching is case-sensitive. Enter one pattern per line. Regex supports i
 
 ## Inventory and request presets
 
-Save the controller API base and key first. PortWatch polls UniFi inventory at startup and every minute after a poll completes. In Settings → Endpoints select a site, switch and physical PoE port by name. The port menu includes link state and any wired clients reported by the controller. Non-PoE ports are visible but disabled. Missing client information is marked unreported. Client mapping uses the site statistics API where the controller and key permit it.
+Save the controller address and key first. For discovery diagnostics, run `docker compose logs --since=10m -f portwatch` and click **Test connection**. Each failed discovery lists the attempted routes and their DNS, TCP, TLS, HTTP, or response-format errors. Inventory errors are logged separately when discovery succeeds. PortWatch polls UniFi inventory at startup and every minute after a poll completes. In Settings → Endpoints select a site, switch and physical PoE port by name. The port menu includes link state and any wired clients reported by the controller. Non-PoE ports are visible but disabled. Missing client information is marked unreported. Client mapping uses the site statistics API where the controller and key permit it.
 
 TCP checks offer HTTP GET, HTTP HEAD, SSH identification, RDP negotiation, SMTP EHLO, Redis PING, FTP banner and IMAP capability presets. Selecting a preset sets the default service port; adjust it for nonstandard deployments. Test grab previews the response. Under Certificates → Automatic · ACME, select a PEM file to populate the root CA field and save to apply.
 

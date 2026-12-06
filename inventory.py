@@ -1,10 +1,24 @@
 """Read-only network inventory. Publish complete snapshots for concurrent readers."""
+import http.client
 import json
+import logging
 import time
 from urllib.parse import quote
+from urllib.error import HTTPError
 from urllib.request import Request
 
-from watch import client
+from watch import client, connection_problem
+
+
+def api_problem(exc):
+    if isinstance(exc, HTTPError):
+        code = exc.code
+        exc.close()
+        guidance = {401: "check the API key", 403: "check the key permissions", 404: "API route not found"}
+        return f"HTTP {code} ({guidance.get(code, 'controller rejected the request')})."
+    if isinstance(exc, (ValueError, KeyError, TypeError)):
+        return "Unexpected response from the UniFi API."
+    return connection_problem(exc)
 
 
 def pages(get, path):
@@ -48,7 +62,8 @@ class Inventory:
         try:
             with client().open(Request(devices_url,headers={"X-API-Key":self.key}),timeout=8) as response:
                 devices=json.load(response)["data"]
-        except (OSError,KeyError,ValueError):
+        except (OSError, http.client.HTTPException, KeyError, ValueError) as exc:
+            logging.warning("UniFi device attachment lookup failed: %s", api_problem(exc))
             return attached
         for device in devices:
             uplink=device.get("uplink") or {}
@@ -75,7 +90,8 @@ class Inventory:
                 prefix="/sites/"+quote(site["id"],safe="")+"/devices"
                 try:
                     attached=self.attachments(site)
-                except (OSError,ValueError,KeyError):
+                except (OSError, http.client.HTTPException, ValueError, KeyError) as exc:
+                    logging.warning("UniFi client attachment lookup failed: %s", api_problem(exc))
                     attached={}
                     partial=True
                 for device in pages(self.get,prefix):
@@ -99,5 +115,7 @@ class Inventory:
                         locations[s["id"],sw["id"],p["idx"]]=f'{s["name"]} / {sw["name"]} / Port {p["idx"]} · {attachment}'
             self.locations=locations
             self.snapshot=dict(sites=sites,checked=time.time(),status="Client mapping limited" if partial else "Updated")
-        except (OSError,ValueError,KeyError,TypeError):
-            self.snapshot=dict(self.snapshot,status="Refresh failed · showing last inventory")
+        except (OSError, http.client.HTTPException, ValueError, KeyError, TypeError) as exc:
+            reason = api_problem(exc)
+            logging.warning("UniFi inventory refresh failed: %s", reason)
+            self.snapshot=dict(self.snapshot, status="Inventory refresh failed. "+reason)

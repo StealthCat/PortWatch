@@ -298,7 +298,15 @@ def sample(c, grab=False):
 def connection_problem(exc):
     reason = getattr(exc, "reason", exc)
     if isinstance(reason, ssl.SSLCertVerificationError):
-        return "TLS certificate verification failed. Check the hostname and trusted CA."
+        return {
+            10: "The TLS certificate has expired.",
+            18: "The self-signed TLS certificate is not trusted by PortWatch.",
+            19: "The server certificate chain contains an untrusted CA.",
+            20: "TLS verification failed: PortWatch could not find the issuing CA.",
+            21: "TLS verification failed: the issuing certificate chain could not be verified.",
+            62: "The TLS certificate does not match the requested hostname.",
+            64: "The TLS certificate does not match the requested IP address.",
+        }.get(getattr(reason, "verify_code", None), "TLS certificate verification failed. Check the hostname and trusted CA.")
     if isinstance(reason, ssl.SSLError):
         return "TLS negotiation failed."
     if isinstance(reason, socket.gaierror):

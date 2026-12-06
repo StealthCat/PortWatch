@@ -1,6 +1,7 @@
 import json
 import tempfile
 import unittest
+from urllib.error import HTTPError
 from pathlib import Path
 from unittest.mock import patch, MagicMock
 
@@ -40,3 +41,18 @@ class ControllerAddressTests(unittest.TestCase):
                 calls.clear()
                 integration.heartbeat()
                 self.assertEqual(calls,[integration.resolved+"/sites?limit=1"])
+
+    def test_discovery_logs_route_and_status_without_credentials(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            service = Integrations(Path(tmp)/"db", "controller.lan:443", "sensitive-test-key")
+            def reject(request, timeout):
+                raise HTTPError(request.full_url, 401, "sensitive-server-body", {}, None)
+            with patch("integrations.client") as opener, self.assertLogs(level="WARNING") as logs:
+                opener.return_value.open.side_effect = reject
+                service.heartbeat()
+            report = " ".join(logs.output)
+            self.assertIn("controller.lan:443/proxy/network/integration/v1", report)
+            self.assertIn("controller.lan:443/integration/v1", report)
+            self.assertIn("HTTP 401", report)
+            self.assertNotIn("sensitive", report)
+            self.assertIn("check the API key", service.health["detail"])

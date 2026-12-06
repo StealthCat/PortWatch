@@ -4,6 +4,7 @@
 
 1. Save controller credentials independently of unfinished endpoint drafts. Surface controller diagnostics, allow an immediate connection check, and show probe failures beside their check. [PR #10](https://github.com/StealthCat/PortWatch/pull/10)
 2. Restore navigation contrast and alignment, streamline first-endpoint setup, and distinguish active certificate settings from unsaved edits.
+3. Log failed UniFi discovery routes and inventory errors, and show the failure reason on the Endpoints tab.
 
 ## 1.5.1
 

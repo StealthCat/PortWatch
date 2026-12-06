@@ -125,7 +125,7 @@ async function inventoryPoll(){
    inventory=next;
    if(mappingChanged)for(const g of document.querySelectorAll(".grid.wide"))g.render?.();
    const health=next.health;
-   $("invStatus").textContent=(health?.state==="Down"?"Controller down. "+(next.sites.length?"Showing last known inventory.":"Site and port discovery is unavailable."):next.status)+(next.checked?" · Inventory checked "+new Date(next.checked*1000).toLocaleTimeString():"");
+   $("invStatus").textContent=(health?.state==="Down"?"Controller down. "+health.detail+" "+(next.sites.length?"Showing last known inventory.":"Site and port discovery is unavailable.")+" Retrying automatically.":next.status)+(next.checked?" · Inventory checked "+new Date(next.checked*1000).toLocaleTimeString():"");
    renderHealth(health);
  }catch{ $("invStatus").textContent="Inventory unavailable";$("health").textContent="Controller status unavailable." }
  finally{setTimeout(inventoryPoll,testingSince!==undefined?1500:5000)}

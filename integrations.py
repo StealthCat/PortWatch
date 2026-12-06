@@ -7,10 +7,10 @@ import threading
 import time
 from contextlib import closing
 from urllib.error import HTTPError
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 from urllib.request import Request
-from inventory import Inventory
-from watch import client, connection_problem, controller_routes
+from inventory import Inventory, api_problem
+from watch import client, controller_routes
 
 QUEUE_LIMIT = 200  # Pending alerts kept while delivery is failing.
 MAX_TRIES = 30     # About a day of retries at the hourly ceiling.
@@ -87,6 +87,7 @@ class Integrations:
         if self.key and self.base:
             state="Down"
             reasons = []
+            attempts = []
             candidates = dict.fromkeys([self.resolved, *self.routes])
             for route in filter(None, candidates):
                 try:
@@ -97,15 +98,17 @@ class Integrations:
                         self.resolved = self.inventory.base = route
                         state="Up"
                         break
-                    reasons.append("Unexpected response from the UniFi API.")
-                except HTTPError as exc:
-                    reasons.append(f"HTTP {exc.code}: " + ("check the API key and its permissions."
-                                   if exc.code in (401, 403) else "the controller rejected this API route."))
-                    exc.close()
-                except (OSError, http.client.HTTPException) as exc:
-                    reasons.append(connection_problem(exc))
-                except ValueError:
-                    reasons.append("The controller returned an invalid API response.")
+                    reason = "Unexpected response from the UniFi API."
+                except (OSError, ValueError, http.client.HTTPException) as exc:
+                    reason = api_problem(exc)
+                parts = urlsplit(route)
+                api_path = parts.path if parts.path in ("/integration/v1", "/proxy/network/integration/v1") else " (configured API path)"
+                attempts.append(f"{parts.netloc}{api_path}: {reason}")
+                reasons.append(reason)
+            if state == "Down":
+                logging.warning("UniFi API discovery failed. %s", " | ".join(attempts))
+            elif self.health["state"] != "Up":
+                logging.info("UniFi API discovery succeeded for %s.", urlsplit(self.resolved).netloc)
             self.health=dict(state=state, checked=time.time(),
                              detail="" if state=="Up" else " ".join(dict.fromkeys(reasons)))
         else:
@@ -148,10 +151,10 @@ class Integrations:
                 time.sleep(interval)
         def refresh_controller():
             self.heartbeat()
-            if self.resolved:
+            if self.health["state"] == "Up":
                 self.inventory.poll()
             elif self.key and self.base:
-                self.inventory.snapshot=dict(self.inventory.snapshot,status="Waiting for UniFi API discovery")
+                self.inventory.snapshot=dict(self.inventory.snapshot,status="Controller discovery failed. "+self.health["detail"])
 
         def controller_loop():
             while True:

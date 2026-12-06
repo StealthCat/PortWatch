@@ -51,12 +51,13 @@ with sync_playwright() as pw:
     assert persisted["has_key"] and persisted["config"]["device"] == []
     assert persisted["config"]["api_base"] == "https://localhost:1"
     page.get_by_role("button", name="Endpoints", exact=True).click()
+    page.locator("#invStatus").filter(has_text="Connection refused").wait_for()
     page.get_by_label("Host",exact=True).fill("127.0.0.1")
     page.get_by_label("Service port").fill("1")
     page.get_by_role("button", name="Test grab").click()
     page.get_by_text("Test failed. Connection refused.", exact=False).wait_for()
     assert page.get_by_role("button", name="Use selected text").is_disabled()
-    page.get_by_label("Protocol", exact=True).select_option("http")
+    page.get_by_role("combobox", name="Protocol").select_option("http")
     page.get_by_label("URL including optional port").fill("http://portwatch:8080/login")
     page.get_by_role("button", name="Test grab").click()
     page.get_by_text("HTTP 200 · Check passed").wait_for()
