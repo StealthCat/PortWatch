@@ -46,7 +46,17 @@ class Preferences:
         with self.lock:
             if payload.get("revision") != self.data.get("revision", 0):
                 raise Conflict("Settings changed. Reload settings before saving.")
-            cfg = validate(payload.get("config"))
+            section = payload.get("section")
+            if section is None:
+                cfg = validate(payload.get("config"))
+            else:
+                allowed = {"controller": {"api_base", "dry_run"}, "endpoints": {"device"}}
+                changes = payload.get("config")
+                if section not in allowed or not isinstance(changes, dict) or changes.keys() != allowed[section]:
+                    raise ValueError("Invalid settings section")
+                if section != "controller" and "key" in payload:
+                    raise ValueError("Only controller settings can change the API key")
+                cfg = validate({**self.data.get("config", current), **changes})
             updated = dict(self.data, config=cfg, revision=self.data.get("revision", 0) + 1)
             updated.pop("admin", None)
             for field in ("key",):

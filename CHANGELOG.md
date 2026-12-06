@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.5.2
+
+1. Save controller credentials independently of unfinished endpoint drafts. Surface controller diagnostics, allow an immediate connection check, and show probe failures beside their check. [PR #10](https://github.com/StealthCat/PortWatch/pull/10)
+2. Restore navigation contrast and alignment, streamline first-endpoint setup, and distinguish active certificate settings from unsaved edits.
+
 ## 1.5.1
 
 1. Discover UniFi integration routes from a hostname or IP and refine the console with graphite surfaces and neutral controls. [PR #9](https://github.com/StealthCat/PortWatch/pull/9)

@@ -8,6 +8,7 @@ import os
 import re
 from pathlib import Path
 import socket
+import ssl
 import sqlite3
 import subprocess
 import sys
@@ -294,6 +295,21 @@ def sample(c, grab=False):
     return run.stdout.strip() if run.returncode == 0 and run.stdout.strip() else "probe error"
 
 
+def connection_problem(exc):
+    reason = getattr(exc, "reason", exc)
+    if isinstance(reason, ssl.SSLCertVerificationError):
+        return "TLS certificate verification failed. Check the hostname and trusted CA."
+    if isinstance(reason, ssl.SSLError):
+        return "TLS negotiation failed."
+    if isinstance(reason, socket.gaierror):
+        return "Hostname lookup failed."
+    if isinstance(reason, TimeoutError):
+        return "Connection timed out."
+    if isinstance(reason, ConnectionRefusedError):
+        return "Connection refused. Check the address and port."
+    return "Could not complete the connection. Check the address, port and service."
+
+
 def worker():
     """Run one probe from stdin under a deadline that starts once this process is ready."""
     c = json.load(sys.stdin)
@@ -311,6 +327,8 @@ def worker():
         result = json.dumps(capture(c)) if sys.argv[1:] == ["grab"] else probe(c)
     except (OSError, http.client.HTTPException, ValueError) as error:
         result = type(error).__name__
+        if sys.argv[1:] == ["grab"]:
+            result = json.dumps(dict(error=connection_problem(error), result=result, text="", status=None))
     if finished.acquire(blocking=False):
         print(result)
     else:

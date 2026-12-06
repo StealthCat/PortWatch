@@ -10,7 +10,7 @@ from urllib.error import HTTPError
 from urllib.parse import urlencode
 from urllib.request import Request
 from inventory import Inventory
-from watch import client, controller_routes
+from watch import client, connection_problem, controller_routes
 
 QUEUE_LIMIT = 200  # Pending alerts kept while delivery is failing.
 MAX_TRIES = 30     # About a day of retries at the hourly ceiling.
@@ -20,6 +20,7 @@ class Integrations:
     def __init__(self,path,base,key):
         self.path,self.base,self.key = path,base,key
         self.health = dict(state="Checking" if key and base else "Unconfigured", checked=None)
+        self.check_requested = threading.Event()
         self.routes = controller_routes(base)
         self.resolved = self.routes[0] if len(self.routes)==1 else ""
         self.inventory = Inventory(self.resolved,key)
@@ -78,9 +79,14 @@ class Integrations:
                 db.execute("DELETE FROM push_queue WHERE id<=(SELECT max(id) FROM push_queue)-?",(QUEUE_LIMIT,))
             db.execute("INSERT OR REPLACE INTO alert_state VALUES(?,?,?)",(endpoint,not healthy,deadline))
 
+    def request_check(self):
+        if self.key and self.base:
+            self.check_requested.set()
+
     def heartbeat(self):
         if self.key and self.base:
             state="Down"
+            reasons = []
             candidates = dict.fromkeys([self.resolved, *self.routes])
             for route in filter(None, candidates):
                 try:
@@ -91,9 +97,19 @@ class Integrations:
                         self.resolved = self.inventory.base = route
                         state="Up"
                         break
-                except (OSError, ValueError, http.client.HTTPException):
-                    continue
-            self.health=dict(state=state,checked=time.time())
+                    reasons.append("Unexpected response from the UniFi API.")
+                except HTTPError as exc:
+                    reasons.append(f"HTTP {exc.code}: " + ("check the API key and its permissions."
+                                   if exc.code in (401, 403) else "the controller rejected this API route."))
+                    exc.close()
+                except (OSError, http.client.HTTPException) as exc:
+                    reasons.append(connection_problem(exc))
+                except ValueError:
+                    reasons.append("The controller returned an invalid API response.")
+            self.health=dict(state=state, checked=time.time(),
+                             detail="" if state=="Up" else " ".join(dict.fromkeys(reasons)))
+        else:
+            self.health=dict(state="Unconfigured", checked=None, detail="Save a controller address and API key.")
 
     def deliver(self):
         with closing(self.db()) as db,db:
@@ -137,5 +153,14 @@ class Integrations:
             elif self.key and self.base:
                 self.inventory.snapshot=dict(self.inventory.snapshot,status="Waiting for UniFi API discovery")
 
-        for fn,interval in [(refresh_controller,60),(self.deliver,2)]:
-            threading.Thread(target=loop,args=(fn,interval),daemon=True).start()
+        def controller_loop():
+            while True:
+                self.check_requested.clear()
+                try:
+                    refresh_controller()
+                except Exception:
+                    logging.exception("Controller check failed")
+                self.check_requested.wait(60)
+
+        threading.Thread(target=controller_loop,daemon=True).start()
+        threading.Thread(target=loop,args=(self.deliver,2),daemon=True).start()

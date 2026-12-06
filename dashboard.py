@@ -113,7 +113,7 @@ class Dashboard:
                 elif self.path == "/api/inventory":
                     if not self.authorize():
                         return
-                    self.reply(dashboard.integrations.inventory.snapshot)
+                    self.reply(dict(dashboard.integrations.inventory.snapshot, health=dashboard.integrations.health))
                     return
                 elif self.path == "/api/settings":
                     if not self.authorize():
@@ -147,7 +147,7 @@ class Dashboard:
                 return True
 
             def do_POST(self):
-                if self.path not in ("/api/tls", "/api/settings", "/api/grab", "/api/network", "/api/login", "/api/logout", "/api/users", "/api/pushover"):
+                if self.path not in ("/api/tls", "/api/settings", "/api/grab", "/api/network", "/api/login", "/api/logout", "/api/users", "/api/pushover", "/api/controller/test"):
                     self.send_error(404)
                     return
                 if self.path not in ("/api/login","/api/logout") and not self.authorize():
@@ -186,6 +186,13 @@ class Dashboard:
                         dashboard.integrations.save(payload)
                         self.reply(dashboard.integrations.settings())
                         return
+                    if self.path == "/api/controller/test":
+                        if dashboard.retired:
+                            raise Conflict("Saved settings are restarting. Try again in a moment.")
+                        previous = dashboard.integrations.health
+                        dashboard.integrations.request_check()
+                        self.reply(previous)
+                        return
                     if self.path == "/api/grab":
                         validate_check(payload)
                         if not prefs.grabs.acquire(blocking=False):
@@ -196,7 +203,7 @@ class Dashboard:
                             try:
                                 response = json.loads(result)
                             except ValueError:
-                                response = dict(result=result, text="", status=None)
+                                response = dict(error="Check timed out." if result == "timeout" else "The probe could not complete.", result=result, text="", status=None)
                         finally:
                             prefs.grabs.release()
                         self.reply(response)
@@ -212,6 +219,9 @@ class Dashboard:
                             dashboard.retired = True
                         # Replace the process after replying. Existing incident reservations survive.
                         threading.Timer(0.4, lambda: os.execv(sys.executable, [sys.executable, *sys.argv])).start()
+                        if payload.get("section"):
+                            self.reply(dict(revision=prefs.data["revision"]))
+                            return
                     else:
                         settings.save(payload)
                 except Conflict as exc:

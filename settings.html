@@ -1,17 +1,24 @@
 <!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Settings · PortWatch</title><link rel="stylesheet" href="/console.css"><body class="settings"><header><a class="brand" href="/" aria-label="PortWatch dashboard"><i aria-hidden="true"></i>Port<span>Watch</span></a><a class="back" href="/">← Overview</a></header><main hidden id="main"><h1>Settings</h1><nav aria-label="Settings"><button data-tab="endpoints">Endpoints</button><button data-tab="controller">UniFi & monitoring</button><button data-tab="network">Network</button><a href="/settings/accounts">Users & notifications</a><a href="/settings/tls">Certificates</a></nav>
-<section id="endpoints"><div class="row"><h2>Endpoints</h2><button id="add">Add endpoint</button></div><small id="invStatus" role="status"></small><div id="list"></div></section>
+<section id="endpoints"><div class="row"><h2>Endpoints</h2><button id="add">Add endpoint</button></div><small id="invStatus" role="status"></small> <a id="inventoryLink" href="#controller">Controller settings</a><div id="list"></div></section>
 <section id="controller" hidden><h2>UniFi & monitoring</h2><div class="grid"><label class="wide">Controller IP or hostname<input id="base" placeholder="unifi.home.arpa" spellcheck="false" autocapitalize="none"><small>API paths are detected automatically. Add a port if needed.</small></label>
 <label>Operating mode<select id="dry"><option value="true">Dry run</option><option value="false">Live PoE cycling</option></select></label>
 <label>API key action<select id="keyMode"><option>Keep existing</option><option>Replace</option><option>Clear</option></select></label>
-<label>Replacement API key<input id="key" type="password" autocomplete="new-password"></label>
-</div></section>
+<label id="keyRow" hidden>Replacement API key<input id="key" type="password" autocomplete="new-password"></label>
+</div><h3>Saved controller connection</h3><p id="health" role="status">Checking controller status…</p><button id="testController">Test connection</button><small id="testHint"></small></section>
 <section id="network" hidden><h2>Docker host bindings</h2><div class="grid" id="net"></div><p>Download the configured override to the deployment directory, then run <code>docker compose up -d</code> to recreate the published ports. Leave IPv6 blank for IPv4 only.</p><button id="export">Download compose.override.yaml</button></section>
-<div class="row" id="actions"><button class="primary" id="save">Save monitoring settings</button><small id="dirty"></small></div></main>
+<div class="row" id="actions"><button class="primary" id="save">Save endpoints</button><small id="dirty"></small></div></main>
 <p role="status" id="message"></p>
 <script>
 const $=id=>document.getElementById(id), msg=s=>{$("message").textContent=s};
-let state,dirty=false;
-function changed(){dirty=true;$("dirty").textContent="Unsaved changes"}
+let state, activeTab="endpoints", testingSince;
+const drafts=new Set();
+function syncActions(){
+ $("dirty").textContent=drafts.has(activeTab)?"Unsaved changes":"";
+ $("save").textContent=activeTab==="controller"?"Save controller settings":"Save endpoints";
+ $("testController").disabled=drafts.has("controller")||testingSince!==undefined||!state?.has_key||!state.config.api_base;
+ $("testHint").textContent=drafts.has("controller")?" Save changes to test this connection.":testingSince!==undefined?" Check requested…":"";
+}
+function changed(section="endpoints"){drafts.add(section);syncActions()}
 function node(tag,text){const n=document.createElement(tag);if(text!==undefined)n.textContent=text;return n}
 function button(text,fn,cls=""){const n=node("button",text);n.type="button";n.className=cls;n.onclick=fn;return n}
 function field(parent,obj,key,label,opts={}){
@@ -50,16 +57,44 @@ function addCheck(parent,d,c){
  const setRule=()=>{delete c.contains;delete c.match;if(rule.mode!=="none")c.match={mode:rule.mode,patterns:rule.patterns.split("\n").filter(Boolean)}};
  field(grid,rule,"mode","Response match",{choices:["none","some","all","regex"],onchange:setRule});
  field(grid,rule,"patterns","Patterns (one per line, or one regex)",{multi:true,onchange:setRule});
- const row=node("p"),preview=node("pre");preview.className="sample";preview.hidden=true;
- const grab=button("Test grab",guarded(async()=>{grab.disabled=true;preview.hidden=false;preview.textContent="Reading response…";try{
- const response=await request("/api/grab",clean(c));preview.textContent=response.text||"(empty response)";
- msg((response.status?"HTTP "+response.status+" · ":"")+response.result+(response.truncated?" · preview truncated":""))
- }catch(e){preview.textContent=e.message}finally{grab.disabled=false}}));
- row.className="row";row.append(grab,button("Use selected text",()=>{
- const selection=window.getSelection();if(!selection.rangeCount||!preview.contains(selection.anchorNode)||!preview.contains(selection.focusNode)||!selection.toString()){msg("Select text in the captured response first.");return}
- const text=selection.toString();rule.mode=rule.mode==="none"?"some":rule.mode;rule.patterns=rule.mode==="regex"?text:[rule.patterns,text].filter(Boolean).join("\n");setRule();changed();draw()
- }),button("Remove check",()=>{d.check.splice(d.check.indexOf(c),1);changed();draw()},"remove"));box.append(row,preview)
+ const row=node("p"),preview=node("pre"),feedback=node("p");
+ feedback.className="grab-status";feedback.setAttribute("role","status");
+ preview.className="sample";preview.hidden=true;
+ const grab=button("Test grab",async()=>{
+   grab.disabled=true;use.disabled=true;preview.hidden=true;preview.textContent="";
+   feedback.dataset.failed="false";feedback.textContent="Reading response…";
+   try{
+     const response=await request("/api/grab",clean(c));
+     if(response.error)throw Error(response.error);
+     preview.textContent=response.text;preview.hidden=!response.text;
+     const parts=[];
+     if(response.status)parts.push("HTTP "+response.status);
+     if(response.result!=="ok" && response.result!==parts[0])parts.push(response.result);
+     if(!response.text)parts.push("Empty response");
+     if(response.result==="ok")parts.push("Check passed");
+     if(response.truncated)parts.push("Preview truncated");
+     feedback.dataset.failed=String(response.result!=="ok");
+     feedback.textContent=parts.join(" · ");
+   }catch(e){feedback.dataset.failed="true";feedback.textContent="Test failed. "+e.message}
+   finally{grab.disabled=false}
+ });
+ const use=button("Use selected text",()=>{
+   const selection=window.getSelection();
+   if(!preview.contains(selection.anchorNode)||!preview.contains(selection.focusNode)||selection.isCollapsed)return;
+   const text=selection.toString();rule.mode=rule.mode==="none"?"some":rule.mode;rule.patterns=rule.mode==="regex"?text:[rule.patterns,text].filter(Boolean).join("\n");setRule();changed();draw()
+ });
+ use.disabled=true;use.className="use-selection";
+ use.onmousedown=e=>e.preventDefault();
+ row.className="row";row.append(grab,use,button("Remove check",()=>{d.check.splice(d.check.indexOf(c),1);changed();draw()},"remove"));box.append(row,feedback,preview)
+
 }
+document.addEventListener("selectionchange",()=>{
+ const selection=window.getSelection();
+ for(const use of document.querySelectorAll(".use-selection")){
+   const preview=use.closest("fieldset").querySelector(".sample");
+   use.disabled=preview.hidden||selection.isCollapsed||!preview.contains(selection.anchorNode)||!preview.contains(selection.focusNode);
+ }
+});
 function clean(c){const copy={...c};if(!copy.send)delete copy.send;return copy}
 let inventory={sites:[],status:"Loading inventory"};
 function drawMapping(g,d){
@@ -76,11 +111,24 @@ function drawMapping(g,d){
  const ports=switches.find(x=>x.id===d.switch_id)?.ports||[];
  picker("Switch port",d.port,ports.map(p=>({value:p.idx,disabled:!p.poe,label:p.idx+" · "+p.name+" · "+p.state+" · "+(p.clients.join(", ")||"Attachment unreported")+(p.poe?"":" · No PoE")})),v=>d.port=Number(v));
 }
+function renderHealth(health){
+ if(!health)return;
+ if(testingSince!==undefined && health.checked && health.checked!==testingSince)testingSince=undefined;
+ const checked=health.checked?"Last checked "+new Date(health.checked*1000).toLocaleString():"";
+ $("health").textContent=[health.state,health.detail,checked].filter(Boolean).join(" · ");
+ syncActions();
+}
 async function inventoryPoll(){
- try{const next=await request("/api/inventory");if(JSON.stringify(next)!==JSON.stringify(inventory)){
- inventory=next;for(const g of document.querySelectorAll(".grid.wide"))g.render?.();
- $("invStatus").textContent=next.status+(next.checked?" · "+new Date(next.checked*1000).toLocaleTimeString():"");
- }}catch{ $("invStatus").textContent="Inventory unavailable" }finally{setTimeout(inventoryPoll,10000)}
+ try{
+   const next=await request("/api/inventory");
+   const mappingChanged=JSON.stringify(next.sites)!==JSON.stringify(inventory.sites);
+   inventory=next;
+   if(mappingChanged)for(const g of document.querySelectorAll(".grid.wide"))g.render?.();
+   const health=next.health;
+   $("invStatus").textContent=(health?.state==="Down"?"Controller down. "+(next.sites.length?"Showing last known inventory.":"Site and port discovery is unavailable."):next.status)+(next.checked?" · Inventory checked "+new Date(next.checked*1000).toLocaleTimeString():"");
+   renderHealth(health);
+ }catch{ $("invStatus").textContent="Inventory unavailable";$("health").textContent="Controller status unavailable." }
+ finally{setTimeout(inventoryPoll,testingSince!==undefined?1500:5000)}
 }
 function draw(){
  const list=$("list");list.replaceChildren();
@@ -90,18 +138,70 @@ function draw(){
  d.check.forEach(c=>addCheck(box,d,c));const row=node("div");row.className="row";
  row.append(button("Add port check",()=>{d.check.push(blankCheck());changed();draw()}),button("Remove endpoint",()=>{if(confirm("Remove "+d.name+" when you save?")){state.config.device.splice(i,1);changed();draw()}},"remove"));box.append(row);list.append(box)})
 }
-function tab(id){for(const n of document.querySelectorAll("[data-tab]")){const active=n.dataset.tab===id;$(n.dataset.tab).hidden=!active;n.setAttribute("aria-current",active)}$("actions").hidden=id==="network"}
-for(const n of document.querySelectorAll("[data-tab]"))n.onclick=()=>tab(n.dataset.tab);
+function tab(id){
+ activeTab=id;
+ for(const n of document.querySelectorAll("[data-tab]")){const active=n.dataset.tab===id;$(n.dataset.tab).hidden=!active;n.setAttribute("aria-current",active)}
+ $("actions").hidden=id==="network";msg("");syncActions();
+}
+function addEndpoint(){
+ state.config.device.push(endpoint());changed();draw();
+ $("list").lastElementChild.querySelector("input").focus();
+}
+function openSection(){
+ const id=location.hash.slice(1);
+ if(id==="new-endpoint"){
+   history.replaceState(null,"","#endpoints");tab("endpoints");addEndpoint();
+ }else{tab(["controller","network"].includes(id)?id:"endpoints")}
+}
+for(const n of document.querySelectorAll("[data-tab]"))n.onclick=()=>{location.hash=n.dataset.tab};
+window.addEventListener("hashchange",()=>{if(state)openSection()});
+function keyMode(){
+ const replace=$("keyMode").value==="Replace";
+ $("keyRow").hidden=!replace;$("key").disabled=!replace;
+ if(!replace)$("key").value="";
+}
 const loadSettings=guarded(async()=>{state=await request("/api/settings");$("base").value=state.config.api_base.replace(/^https:\/\/([^/]+)\/?$/,"$1");$("dry").value=String(state.config.dry_run);
  $("main").hidden=false;$("net").replaceChildren();for(const [key,label] of [["ipv4","IPv4 address"],["ipv6","IPv6 address"],["http","HTTP port"],["https","HTTPS port"]])field($("net"),state.network,key,label,{number:["http","https"].includes(key),local:true});
- $("key").placeholder=state.has_key?"Key configured":"No key configured";draw();tab("endpoints");msg("")});
+ keyMode();draw();openSection()});
 inventoryPoll();loadSettings();
-$("add").onclick=()=>{state.config.device.push(endpoint());changed();draw()};
-$("controller").oninput=changed;
-$("save").onclick=guarded(async()=>{const cfg=JSON.parse(JSON.stringify(state.config));cfg.api_base=$("base").value;cfg.dry_run=$("dry").value==="true";for(const d of cfg.device)d.check=d.check.map(clean);
- if(!cfg.dry_run&&!confirm("Apply these settings with live PoE cycling enabled?"))return;
- const payload={revision:state.revision,config:cfg};if($("keyMode").value==="Replace")payload.key=$("key").value;if($("keyMode").value==="Clear")payload.key="";
- await request("/api/settings",payload);dirty=false;msg("Saved. Reloading…");setTimeout(()=>location.reload(),1200)});
+$("add").onclick=addEndpoint;
+$("controller").oninput=()=>changed("controller");
+$("keyMode").onchange=keyMode;
+$("testController").onclick=guarded(async()=>{
+ testingSince=inventory.health?.checked??null;syncActions();
+ try{const previous=await request("/api/controller/test",{});testingSince=previous.checked;syncActions()}
+ catch(e){testingSince=undefined;syncActions();throw e}
+});
+$("save").onclick=guarded(async()=>{
+ const section=activeTab, controller=section==="controller";
+ const config=controller?{api_base:$("base").value.trim(),dry_run:$("dry").value==="true"}:{device:state.config.device.map(d=>({...d,check:d.check.map(clean)}))};
+ if(!controller){
+   for(const d of config.device){
+     const missing=!d.site_id?"site":!d.switch_id?"PoE switch":!d.port?"switch port":"";
+     if(missing)throw Error("Choose a "+missing+" for "+(d.name||"this endpoint")+" before saving endpoints.");
+   }
+ }
+ if(!(controller?config.dry_run:state.config.dry_run)&&!confirm("Apply these settings with live PoE cycling enabled?"))return;
+ const payload={revision:state.revision,section,config};
+ if(controller && $("keyMode").value==="Replace"){
+   if(!$("key").value){$("key").focus();throw Error("Enter a replacement API key.")}
+   payload.key=$("key").value;
+ }
+ if(controller && $("keyMode").value==="Clear")payload.key="";
+ $("main").inert=true;
+ try{
+   const result=await request("/api/settings",payload);
+   state.revision=result.revision;
+   if(controller){
+     Object.assign(state.config,config);
+     if("key" in payload)state.has_key=Boolean(payload.key);
+     $("keyMode").value="Keep existing";keyMode();
+     testingSince=undefined;$("health").textContent="Checking saved controller settings…";
+   }
+   drafts.delete(section);syncActions();
+   msg((controller?"Controller settings":"Endpoints")+" saved."+(drafts.size?" The other section still has unsaved changes.":""));
+ }finally{$("main").inert=false}
+});
 $("export").onclick=guarded(async()=>{const r=await request("/api/network",state.network);const link=node("a");link.download="compose.override.yaml";link.href=URL.createObjectURL(new Blob([r.override]));link.click();setTimeout(()=>URL.revokeObjectURL(link.href),1000)});
-window.addEventListener("beforeunload",e=>{if(dirty){e.preventDefault();e.returnValue=""}});
+window.addEventListener("beforeunload",e=>{if(drafts.size){e.preventDefault();e.returnValue=""}});
 </script></html>
