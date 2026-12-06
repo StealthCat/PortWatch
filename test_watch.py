@@ -221,6 +221,18 @@ class Tests(unittest.TestCase):
                 with self.assertRaisesRegex(SystemExit, "Invalid configuration"):
                     watch.main()
 
+    def test_dashboard_web_checks_show_the_resolved_protocol(self):
+        cfg = watch.config(Path(__file__).with_name("fixtures") / "monitor.toml")
+        device = cfg["device"][0]
+        device["host"] = "repeater.example.net"
+        device["check"] = [
+            dict(type="http", url="http://repeater.example.net:443", status=307),
+            dict(type="http", scheme="https", port=8443, path="/", status=200),
+            dict(type="http", url="https://repeater.example.net/health", method="HEAD", status=200),
+        ]
+        checks = dashboard.Dashboard(cfg).devices[device["name"]]["checks"]
+        self.assertEqual([c["name"] for c in checks], ["HTTP /", "HTTPS /", "HTTPS /health (HEAD)"])
+
     def test_dashboard_snapshot(self):
         cfg = watch.config(Path(__file__).with_name("fixtures") / "monitor.toml")
         board = dashboard.Dashboard(cfg)

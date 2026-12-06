@@ -127,7 +127,7 @@ with sync_playwright() as pw:
     # Exercise live dashboard transitions using local browser fixtures only.
     checks = [dict(name="TCP :22",label="TCP 22",expected="Connected",result="ok"),
               dict(name="DNS A resolver.example.test",label="DNS A",expected="Answered",result="timeout"),
-              dict(name="HTTP /health",label="HTTPS 443",expected="200",result="Pending")]
+              dict(name="HTTPS /health",label="HTTPS 443",expected="200",result="Pending")]
     device = dict(name="Lab switch",status="Failing",checks=checks,location="Lab / Port 1",
                   threshold=180,since=100,reserved=False,events=[])
     fixture = dict(admin=False,version="test",dry_run=True,now=101,unifi=dict(state="Up",checked=101),

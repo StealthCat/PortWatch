@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.6.4
+
+1. Show the resolved HTTP or HTTPS scheme in dashboard health check names and new activity entries. [PR #16](https://github.com/StealthCat/PortWatch/pull/16)
+
 ## 1.6.3
 
 1. Move individual check pills to the selected endpoint’s summary card and show one overall status pill per endpoint in the dashboard menu. [PR #15](https://github.com/StealthCat/PortWatch/pull/15)
