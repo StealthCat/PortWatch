@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.6.12
+
+1. Run code, workflow and secret scans in GitHub Actions and enable weekly dependency update checks. [PR #24](https://github.com/StealthCat/PortWatch/pull/24)
+
 ## 1.6.11
 
 1. Move the service to app/ and the tests to tests/, copy one directory into the image, and add an image health check. [PR #23](https://github.com/StealthCat/PortWatch/pull/23)
