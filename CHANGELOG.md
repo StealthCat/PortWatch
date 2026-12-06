@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.1.1
+
+1. Keep monitoring when a probe cannot run, measure probe timeouts from probe start, and retry a PoE cycle the controller refused. [PR #2](https://github.com/StealthCat/PortWatch/pull/2)
+2. Report configuration mistakes by device and setting, and add an IPv4-only Compose override.
+
 ## 1.1.0
 
 1. Ship `.env.sample` and ignore deployment-specific `.env` files. [PR #1](https://github.com/StealthCat/PortWatch/pull/1)
