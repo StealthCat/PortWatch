@@ -5,6 +5,7 @@
 1. Give each endpoint one host shared by its port checks, and keep countdowns and history for unchanged endpoints when settings are saved. [PR #12](https://github.com/StealthCat/PortWatch/pull/12)
 2. List endpoints in a menu with a single editor, collapsed port checks and Duplicate endpoint.
 3. Report a live cycle waiting for controller discovery, remove superseded certificate keys, and preserve request line endings.
+4. Add a DNS query as an endpoint check, with a name, record type and optional response rule.
 
 ## 1.5.3
 
