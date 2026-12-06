@@ -1,0 +1,7 @@
+# Optional override for Docker hosts without IPv6. Publishes the IPv4 addresses only:
+#   docker compose -f compose.yaml -f compose.ipv4.yaml up -d
+services:
+  caddy:
+    ports: !override
+      - "${PORTWATCH_BIND_IPV4:-127.0.0.1}:${PORTWATCH_PORT:-8080}:80"
+      - "${PORTWATCH_BIND_IPV4:-127.0.0.1}:${PORTWATCH_HTTPS_PORT:-443}:443"
