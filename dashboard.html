@@ -1,30 +1,29 @@
 <!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Overview · PortWatch</title><link rel="stylesheet" href="/console.css"><body class="overview"><header><a class="brand" href="/" aria-label="PortWatch dashboard"><i aria-hidden="true"></i>Port<span>Watch</span></a><small id="version"></small><div class="tools"><a href="/settings">Settings</a><button id="logout">Sign out</button></div></header><main><div class="page-title"><h1>Network overview</h1><span class="badge" id="mode">Connecting</span></div><p id="notice" role="status"></p>
 <div class="metrics"><div><small>Endpoints</small><strong id="total">—</strong></div><div><small>Healthy</small><strong id="online">—</strong></div><div><small>Failing</small><strong id="offline">—</strong></div><div><small>Controller</small><strong id="unifi">UniFi</strong><a class="metric-link" id="controllerLink" href="/settings#controller" hidden>Controller settings</a></div></div>
-<div class="console-grid"><aside id="endpointNav" hidden><h2>Endpoints</h2><nav id="devices" aria-label="Endpoints"></nav></aside><section id="empty" class="empty" hidden><div class="equipment" aria-hidden="true"><div class="switch"><div class="face"><i class="screw"></i><i class="symbol"></i><div class="ports"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div><i class="vent"></i><i class="screw"></i></div></div></div><h2>No endpoints configured</h2><a class="button" id="setup" href="/settings#new-endpoint">Add an endpoint</a></section><article id="detail"><section class="hero"><div class="ring" id="ring"><div class="dial"><strong id="value">—</strong><small id="legend"></small></div></div><div><h2 id="title">Waiting for monitor</h2><span id="status"></span><p id="target"></p><small id="windowSize"></small></div></section><section><h2>Health checks</h2><table class="health-table" aria-label="Health checks"><thead><tr><th>Check</th><th>Expected</th><th>Latest</th></tr></thead><tbody id="checks"></tbody></table></section><section><h2>Recent activity</h2><ul id="events"></ul></section></article></div></main><script>
+<div class="console-grid"><aside id="endpointNav" hidden><h2>Endpoints</h2><nav id="devices" aria-label="Endpoints"></nav></aside><section id="empty" class="empty" hidden><div class="equipment" aria-hidden="true"><div class="switch"><div class="face"><i class="screw"></i><i class="symbol"></i><div class="ports"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div><i class="vent"></i><i class="screw"></i></div></div></div><h2>No endpoints configured</h2><a class="button" id="setup" href="/settings#new-endpoint">Add an endpoint</a></section><article id="detail"><section class="hero"><div class="ring" id="ring"><div class="dial"><strong id="value">—</strong><small id="legend"></small></div></div><div class="endpoint-summary"><h2 id="title">Waiting for monitor</h2><span id="status"></span><div id="summaryChecks" class="check-pills" role="group" aria-label="Individual check results"></div><p id="target"></p><small id="windowSize"></small></div></section><section><h2>Health checks</h2><table class="health-table" aria-label="Health checks"><thead><tr><th>Check</th><th>Expected</th><th>Latest</th></tr></thead><tbody id="checks"></tbody></table></section><section><h2>Recent activity</h2><ul id="events"></ul></section></article></div></main><script>
 const el=id=>document.getElementById(id);
 function node(tag,text,cls){const n=document.createElement(tag);n.textContent=text;if(cls)n.className=cls;return n}
-function checkPill(check, compact){
- const pending=!check.result||check.result==="Pending";
- const passed=check.result==="ok";
- const status=pending?"Pending":passed?"Passed":"Failed";
+function resultPill(state,label){
  const pill=node("span","","check-pill");
- pill.dataset.state=status.toLowerCase();
- const icon=node("span",pending?"…":passed?"✓":"×","check-icon");
+ pill.dataset.state=state;
+ const icon=node("span",{passed:"✓",failed:"×",pending:"…"}[state],"check-icon");
  icon.setAttribute("aria-hidden","true");
- pill.append(icon,node("span",compact?(check.label||check.name):status,"check-label"));
+ pill.append(icon,node("span",label,"check-label"));
+ return pill;
+}
+function checkPill(check, compact){
+ const status=!check.result||check.result==="Pending"?"Pending":check.result==="ok"?"Passed":"Failed";
+ const pill=resultPill(status.toLowerCase(),compact?(check.label||check.name):status);
  if(compact)pill.append(node("span"," · "+status,"sr-only"));
- pill.title=[check.name,status,...(!pending&&!passed?[check.result]:[])].join(" · ");
+ pill.title=[check.name,status,...(status==="Failed"?[check.result]:[])].join(" · ");
  return pill;
 }
 function renderEndpoint(button,device){
- const signature=JSON.stringify([device.status,device.checks.map(c=>[c.name,c.label,c.result])]);
- if(button.rendered===signature)return;
- button.rendered=signature;
- const heading=node("span","","endpoint-heading");
- heading.append(node("span",device.name),node("small",device.status,device.status));
- const pills=node("span","","check-pills");
- pills.append(...device.checks.map(c=>checkPill(c,true)));
- button.replaceChildren(heading,pills);
+ if(button.rendered===device.status)return;
+ button.rendered=device.status;
+ const state=device.status==="Healthy"?"passed":device.status==="Failing"?"failed":"pending";
+ const label={passed:"Pass",failed:"Fail",pending:"Pending"}[state];
+ button.replaceChildren(node("span",device.name),resultPill(state,label));
 }
 let selected,snapshot;
 el("logout").onclick=async()=>{await fetch("/api/logout",{method:"POST",headers:{"Content-Type":"application/json"},body:"{}"});location.replace("/login")};
@@ -55,6 +54,7 @@ function paint(){
   renderEndpoint(b,item);b.setAttribute("aria-pressed",item.name===selected)
  }
  el("title").textContent=d.name;el("status").replaceChildren(node("span",d.status,"badge "+d.status));
+ el("summaryChecks").replaceChildren(...d.checks.map(c=>checkPill(c,true)));
  el("target").textContent=d.location||("Switch "+d.switch+" / Port "+d.port);
  const elapsed=d.since===null?0:Math.max(0,snapshot.now-d.since);
  const pending=d.status==="Failing"&&!d.reserved;

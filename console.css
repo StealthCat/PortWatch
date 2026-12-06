@@ -69,10 +69,10 @@ fieldset,details{min-width:0;border:1px solid var(--line);border-radius:10px;pad
 details.check>summary,details.timing>summary{overflow-wrap:anywhere}details.timing>summary{color:var(--muted);font-weight:500}details[open]>summary{margin-bottom:10px}
 @media(max-width:760px){.endpoint-layout{grid-template-columns:1fr}.endpoint-menu{grid-template-columns:repeat(auto-fit,minmax(150px,1fr))}}
 
-#devices button{display:grid;justify-content:stretch;gap:7px;min-width:0}
-.endpoint-heading,.check-pills{display:flex;align-items:center;gap:5px}
-.endpoint-heading{justify-content:space-between;gap:10px;overflow-wrap:anywhere}
-.check-pills{flex-wrap:wrap;min-width:0}
+#devices button{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;min-width:0;overflow-wrap:anywhere}
+.endpoint-summary{min-width:0;overflow-wrap:anywhere}
+.check-pills{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:12px}
+.check-pills:empty{display:none}
 .check-pill{display:inline-flex;align-items:center;gap:.35em;max-width:100%;padding:2px 7px;
  border:1px solid #647079;border-radius:99px;background:#333a40;color:#d1d7dc;font:600 12px/1.4 system-ui,sans-serif}
 .check-pill[data-state=passed]{color:#a3edd1;background:#203e34;border-color:#41745e}

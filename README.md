@@ -8,7 +8,7 @@ docker compose exec portwatch python accounts.py bob
 
 Enter a password of at least 12 characters at the prompt. Sign in over HTTP during initial setup, or over HTTPS once configured. Existing installations also need this step when upgrading from management tokens. **Settings → Users & notifications** lets administrators add and remove users, change roles and reset passwords. Viewers can monitor the dashboard. Password and role changes revoke that user's sessions. Sessions expire after 12 hours. Ten failed sign-ins for a username from one client address pause further attempts from that address for up to five minutes; other addresses are unaffected. Preserve the state volume containing your users and sessions.
 
-Each dashboard endpoint shows one pill per check in configuration order. A green check mark means passed, a red cross means failed, and a gray ellipsis means pending. Select an endpoint to see its expected responses and any failure reason.
+The dashboard menu shows one overall Pass, Fail, or Pending pill per endpoint. Select an endpoint to see one pill per check in configuration order below its name in the summary card. A green check mark means passed, a red cross means failed, and a gray ellipsis means pending. Select an endpoint to see its expected responses and any failure reason.
 
 New deployments start with zero endpoints. **Settings → UniFi & monitoring** configures the API URL and key. The dashboard checks authenticated site listing every minute, including in dry run. An absent URL or key shows Unconfigured. Up means the controller answered with a valid site listing; PoE action permission is tested only when an actual cycle is requested.
 
