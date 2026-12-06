@@ -1,6 +1,7 @@
 """PortWatch service and bounded probe worker."""
 import concurrent.futures
 import http.client
+import ipaddress
 import json
 import logging
 import os
@@ -38,6 +39,36 @@ def url(value, schemes):
     if parts.scheme not in schemes or not parts.hostname or parts.username or parts.password or parts.fragment:
         raise ValueError("invalid URL")
     _ = parts.port
+
+
+def controller_address(value):
+    value = value.strip().rstrip("/")
+    if "://" not in value:
+        try:
+            if ipaddress.ip_address(value).version == 6:
+                value = f"[{value}]"
+        except ValueError:
+            pass
+        value = "https://" + value
+    url(value, {"https"})
+    parts = urlsplit(value)
+    if parts.query or "@" in parts.netloc or any(ch.isspace() or ch == "\\" for ch in value):
+        raise ValueError("Invalid controller address")
+    return value
+
+
+def controller_routes(base):
+    """An explicit API path is authoritative. Otherwise discover on the selected host."""
+    if not base:
+        return []
+    origin = controller_address(base)
+    parts = urlsplit(origin)
+    if parts.path:
+        return [origin]
+    routes = [origin + "/proxy/network/integration/v1", origin + "/integration/v1"]
+    if parts.port is None:
+        routes.append(origin + ":8443/integration/v1")
+    return routes
 
 
 def positive(value, label, maximum=None):
@@ -80,7 +111,7 @@ def validate(cfg):
     fields(cfg, "dry_run api_base device")
     need(cfg, "dry_run", bool, "configuration")
     if need(cfg, "api_base", str, "configuration") or not cfg["dry_run"]:
-        url(cfg["api_base"], {"https"})
+        cfg["api_base"] = controller_address(cfg["api_base"])
     if urlsplit(cfg["api_base"]).query:
         raise ValueError("api_base cannot contain a query")
     names, ports = set(), set()
@@ -311,8 +342,10 @@ def monitor(cfg, d, dbpath, token, dashboard=None):
 
 def run_device(cfg, d, db, token, dashboard=None):
     name = d["name"]
-    target = (f"{cfg['api_base'].rstrip('/')}/sites/{d['site_id']}/devices/"
+    routes = controller_routes(cfg["api_base"])
+    suffix = (f"/sites/{d['site_id']}/devices/"
               f"{d['switch_id']}/interfaces/ports/{d['port']}/actions")
+    target = (routes[0] if routes else "") + suffix
     mode = "dry" if cfg["dry_run"] else "live"
     failed = healthy = previous = None
     reserved = bool(db.execute("SELECT 1 FROM incidents WHERE target=? AND mode=?", (target, mode)).fetchone())
@@ -323,6 +356,10 @@ def run_device(cfg, d, db, token, dashboard=None):
             if dashboard and dashboard.retired:
                 dashboard.shutdown.wait()
                 return
+            resolved = dashboard.integrations.resolved if dashboard else (routes[0] if routes else "")
+            if resolved and target != resolved + suffix:
+                target = resolved + suffix
+                reserved = bool(db.execute("SELECT 1 FROM incidents WHERE target=? AND mode=?", (target, mode)).fetchone())
             now = time.monotonic()
             if results != previous:
                 LOG.info("%s checks (configuration order): %s", name, results)
@@ -338,7 +375,7 @@ def run_device(cfg, d, db, token, dashboard=None):
             else:
                 healthy = None
                 failed = now if failed is None else failed
-                if now - failed >= d["failure_seconds"] and reserve(db, target, mode):
+                if (resolved or cfg["dry_run"]) and now - failed >= d["failure_seconds"] and reserve(db, target, mode):
                     reserved = True
                     if cfg["dry_run"]:
                         action = "Dry run recorded a proposed PoE cycle"

@@ -1,4 +1,5 @@
 """Controller heartbeat and durable Pushover event delivery."""
+import http.client
 import json
 import logging
 import sqlite3
@@ -9,7 +10,7 @@ from urllib.error import HTTPError
 from urllib.parse import urlencode
 from urllib.request import Request
 from inventory import Inventory
-from watch import client
+from watch import client, controller_routes
 
 QUEUE_LIMIT = 200  # Pending alerts kept while delivery is failing.
 MAX_TRIES = 30     # About a day of retries at the hourly ceiling.
@@ -19,7 +20,9 @@ class Integrations:
     def __init__(self,path,base,key):
         self.path,self.base,self.key = path,base,key
         self.health = dict(state="Checking" if key and base else "Unconfigured", checked=None)
-        self.inventory = Inventory(base,key)
+        self.routes = controller_routes(base)
+        self.resolved = self.routes[0] if len(self.routes)==1 else ""
+        self.inventory = Inventory(self.resolved,key)
         self.push_error = ""
         with closing(self.db()) as db, db:
             db.executescript("""
@@ -78,13 +81,18 @@ class Integrations:
     def heartbeat(self):
         if self.key and self.base:
             state="Down"
-            try:
-                req=Request(self.base.rstrip("/")+"/sites?limit=1",headers={"X-API-Key":self.key})
-                with client().open(req,timeout=8) as response:
-                    if isinstance(json.loads(response.read(1048576)).get("data"),list):
+            candidates = dict.fromkeys([self.resolved, *self.routes])
+            for route in filter(None, candidates):
+                try:
+                    req=Request(route+"/sites?limit=1",headers={"X-API-Key":self.key})
+                    with client().open(req,timeout=4) as response:
+                        payload=json.loads(response.read(1048576))
+                    if isinstance(payload,dict) and isinstance(payload.get("data"),list):
+                        self.resolved = self.inventory.base = route
                         state="Up"
-            except Exception:
-                pass
+                        break
+                except (OSError, ValueError, http.client.HTTPException):
+                    continue
             self.health=dict(state=state,checked=time.time())
 
     def deliver(self):
@@ -122,5 +130,12 @@ class Integrations:
                 except Exception:
                     logging.exception("Integration task failed")
                 time.sleep(interval)
-        for fn,interval in [(self.heartbeat,60),(self.inventory.poll,60),(self.deliver,2)]:
+        def refresh_controller():
+            self.heartbeat()
+            if self.resolved:
+                self.inventory.poll()
+            elif self.key and self.base:
+                self.inventory.snapshot=dict(self.inventory.snapshot,status="Waiting for UniFi API discovery")
+
+        for fn,interval in [(refresh_controller,60),(self.deliver,2)]:
             threading.Thread(target=loop,args=(fn,interval),daemon=True).start()

@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.5.1
+
+1. Discover UniFi integration routes from a hostname or IP and refine the console with graphite surfaces and neutral controls. [PR #9](https://github.com/StealthCat/PortWatch/pull/9)
+
 ## 1.5.0
 
 1. Discover UniFi sites, PoE switches, ports and reported wired attachments for endpoint setup. [PR #8](https://github.com/StealthCat/PortWatch/pull/8)
