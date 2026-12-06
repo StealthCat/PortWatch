@@ -61,6 +61,41 @@ def rejected(code):
 
 
 class Tests(unittest.TestCase):
+    def test_database_listeners(self):
+        # Each simulated listener sends its pre-authentication reply on a nonstandard port.
+        class Listener(socketserver.BaseRequestHandler):
+            def handle(self):
+                if self.server.request_bytes:
+                    incoming = self.request.makefile("rb").read(len(self.server.request_bytes))
+                    self.server.requests.append(incoming)
+                self.request.sendall(self.server.reply)
+
+        mysql = b"\x0a8.4.0\x00" + bytes(13) + b"\xff\xff"
+        mysql = len(mysql).to_bytes(3, "little") + b"\x00" + mysql
+        tds_request = bytes.fromhex("1201001a00000100 00000b0006 0100110001 ff 100000000000 01")
+        tds_reply = bytes.fromhex("0401001a00110100 00000b0006 0100110001 ff 100003e80000 03")
+        ssl_request = bytes.fromhex("0000000804d2162f")
+        for wire, request, reply, phrase in (
+            ("mysql", b"", mysql, "8.4.0"),
+            ("mssql", tds_request, tds_reply, "16.0.1000"),
+            ("postgresql", ssl_request, b"S", "TLS supported"),
+            ("postgresql", ssl_request, b"N", "TLS unavailable"),
+        ):
+            with self.subTest(wire=wire, phrase=phrase), socketserver.TCPServer(("127.0.0.1", 0), Listener) as server:
+                server.request_bytes, server.reply, server.requests = request, reply, []
+                with serving(server) as port:
+                    check = dict(type="tcp", host="127.0.0.1", port=port, timeout_seconds=2, wire=wire)
+                    watch.validate_check(check)
+                    self.assertEqual(watch.sample(check), "ok")
+                    grab = json.loads(watch.sample(dict(check, match=dict(mode="all", patterns=[phrase])), grab=True))
+                    self.assertEqual(grab["result"], "ok")
+                    self.assertIn(phrase, grab["text"])
+                    self.assertEqual(watch.probe(dict(check, contains="missing")), "response pattern missing")
+                    server.reply = b"HTTP/1.0 200 OK\r\n\r\n"
+                    self.assertNotEqual(watch.probe(check), "ok")
+                    if request:
+                        self.assertEqual(server.requests, [request] * 4)
+
     def test_protocol_fixtures(self):
         response = MagicMock()
         response.__enter__.return_value = response

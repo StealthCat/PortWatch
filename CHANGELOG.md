@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.6.8
+
+1. Add Microsoft SQL Server, MySQL, and PostgreSQL listener checks with protocol-aware results in Test grab and scheduled monitoring. [PR #20](https://github.com/StealthCat/PortWatch/pull/20)
+
 ## 1.6.7
 
 1. Sort dashboard endpoints, the Settings endpoint list, and the PoE switch dropdown alphabetically, including natural ordering for numbered devices. [PR #19](https://github.com/StealthCat/PortWatch/pull/19)

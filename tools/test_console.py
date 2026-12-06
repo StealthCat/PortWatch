@@ -74,6 +74,16 @@ with sync_playwright() as pw:
     page.get_by_role("button", name="Test grab").click()
     page.get_by_text("Test failed. Connection refused.", exact=False).wait_for()
     assert page.get_by_role("button", name="Use selected text").is_disabled()
+    # Database presets choose a default port and allow instance-specific ports.
+    preset_menu = page.get_by_role("combobox",name="Send preset")
+    for service, port in (("Microsoft SQL Server","1433"),("MySQL","3306"),("PostgreSQL","5432")):
+        preset_menu.select_option(label=service)
+        assert page.get_by_label("Service port").input_value()==port
+        page.get_by_label("Service port").fill("15432")
+        assert preset_menu.input_value()==service
+        assert not page.get_by_label("Send on connect",exact=False).is_visible()
+    preset_menu.select_option(label="Custom")
+    assert page.get_by_label("Send on connect",exact=False).is_visible()
     # TLS presets switch the transport and leave the controller trust setting alone.
     for preset, method in (("HTTPS GET","GET"), ("HTTPS HEAD","HEAD")):
         page.get_by_role("combobox",name="Send preset").select_option(label=preset)

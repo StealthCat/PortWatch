@@ -1,5 +1,6 @@
 *
 !watch.py
+!database_checks.py
 !Dockerfile
 !dashboard.py
 !dashboard.html
