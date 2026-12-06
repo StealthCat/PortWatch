@@ -14,7 +14,9 @@ class TlsSettingsTests(unittest.TestCase):
             settings.save(config)
             rendered = Path(folder, "Caddyfile").read_text()
             self.assertIn("dir " + config["directory"], rendered)
-            self.assertIn("https://watch.example.net:8443{uri}", rendered)
+            self.assertNotIn("redir https://", rendered)
+            settings.render(config,True)
+            self.assertIn("https://watch.example.net:8443{uri}",settings.file.read_text())
             self.assertEqual(Settings(folder).read(), config)
             for field, value in [("hostname", "x.example\n:1234"), ("root", "bad pem"),
                                  ("directory", "https://ca.example/{env.SECRET}")]:

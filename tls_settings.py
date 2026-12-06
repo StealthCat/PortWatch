@@ -1,4 +1,7 @@
 """Persist PortWatch TLS settings and atomically publish a Caddy configuration."""
+import socket
+import subprocess
+import time
 import hashlib
 import json
 import os
@@ -62,8 +65,9 @@ class Settings:
         self.https_port = int(https_port)
         if not 1 <= self.https_port <= 65535:
             raise ValueError("Invalid HTTPS port")
+        self.ready = False
         if self.file.exists():
-            self.save(self.read())  # Regenerate redirects after a port change.
+            self.render(self.read(),False)
         else:
             self.save(DEFAULT)
 
@@ -71,23 +75,116 @@ class Settings:
         with self.file.open(encoding="utf-8") as file:
             return json.loads(file.readline().removeprefix("# "))
 
+    def public(self):
+        settings = self.read()
+        return dict(settings, ready=self.ready, mode=settings.get("mode","acme"))
+
     def save(self, data):
+        data = dict(data)
+        mode = data.pop("mode", "acme")
+        chain = data.pop("certificate", "")
+        key = data.pop("private_key", "")
+        if mode not in ("acme","uploaded"):
+            raise ValueError("Unknown certificate source")
         settings = validate(data)
         with self.lock:
-            config = "# " + json.dumps(settings) + "\n"
-            upstream = "reverse_proxy portwatch:8080"
-            if not settings["enabled"]:
-                config += ":80 {\n  " + upstream + "\n}\n"
+            old = self.read() if self.file.exists() else {}
+            if mode == "uploaded":
+                if not settings["enabled"]:
+                    raise ValueError("Enable HTTPS to use a certificate")
+                if chain or key:
+                    if not isinstance(chain,str) or not isinstance(key,str) or not CERT.fullmatch(chain.strip()):
+                        raise ValueError("Select a PEM certificate chain and its private key")
+                    with tempfile.TemporaryDirectory(dir=self.folder) as tmp:
+                        pem, secret = Path(tmp)/"chain.pem", Path(tmp)/"key.pem"
+                        pem.write_text(chain, encoding="ascii")
+                        secret.write_text(key, encoding="ascii")
+                        try:
+                            ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER).load_cert_chain(pem,secret,password=lambda: "")
+                        except (ssl.SSLError, OSError) as exc:
+                            raise ValueError("The unencrypted private key must match the certificate") from exc
+                        if not valid_leaf(chain,settings["hostname"],self.folder):
+                            raise ValueError("Certificate must be valid now and cover the dashboard hostname")
+                        ident = hashlib.sha256(chain.encode()).hexdigest()
+                        atomic_write(self.folder / (ident+".key"), key, mode=0o600)
+                        atomic_write(self.folder / (ident+".pem"), chain)
+                else:
+                    ident = old.get("uploaded")
+                    if not ident or not valid_leaf((self.folder/(ident+".pem")).read_text(),settings["hostname"],self.folder):
+                        raise ValueError("Select a valid certificate and matching key")
+                settings.update(mode=mode,uploaded=ident)
+            self.render(settings,False)
+            self.ready = False
+
+    def render(self, settings, ready):
+        config = "# " + json.dumps(settings) + "\n{\n  auto_https disable_redirects\n}\n"
+        upstream = "reverse_proxy portwatch:8080"
+        if ready:
+            host = settings["hostname"]
+            dest = host if self.https_port == 443 else f"{host}:{self.https_port}"
+            config += f"http://localhost, http://127.0.0.1, http://[::1] {{\n  {upstream}\n}}\n"
+            config += f":80 {{\n  redir https://{dest}{{uri}} 307\n}}\n"
+        else:
+            config += f":80 {{\n  {upstream}\n}}\n"
+        if settings["enabled"]:
+            host = settings["hostname"]
+            config += f"https://{host} {{\n"
+            if settings.get("mode") == "uploaded":
+                ident = settings["uploaded"]
+                config += f"  tls /managed/{ident}.pem /managed/{ident}.key\n"
             else:
-                host = settings["hostname"]
-                dest = host if self.https_port == 443 else f"{host}:{self.https_port}"
-                config += f"http://{host} {{\n  redir https://{dest}{{uri}} permanent\n}}\n"
-                config += f"http://localhost, http://127.0.0.1, http://[::1] {{\n  {upstream}\n}}\n"
-                config += f"https://{host} {{\n  tls {{\n    issuer acme {{\n      dir {settings['directory']}\n"
+                config += f"  tls {{\n    issuer acme {{\n      dir {settings['directory']}\n"
                 if settings["root"]:
                     digest = hashlib.sha256(settings["root"].encode()).hexdigest()
                     cert = self.folder / f"ca-{digest}.pem"
                     atomic_write(cert, settings["root"] + "\n")
                     config += f"      trusted_roots /managed/{cert.name}\n"
-                config += f"    }}\n  }}\n  {upstream}\n}}\n"
-            atomic_write(self.file, config)
+                config += "    }\n  }\n"
+            config += f"  {upstream}\n}}\n"
+        atomic_write(self.file, config)
+
+    def check(self):
+        settings = self.read()
+        if not settings["enabled"]:
+            return
+        host = settings["hostname"]
+        try:
+            # Probe the local Caddy container. Private issuers need not be in the OS trust store.
+            context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+            context.check_hostname = False
+            context.verify_mode = ssl.CERT_NONE
+            with socket.create_connection(("caddy",443),timeout=3) as conn:
+                with context.wrap_socket(conn,server_hostname=host) as tls:
+                    leaf = ssl.DER_cert_to_PEM_cert(tls.getpeercert(binary_form=True))
+            ready = valid_leaf(leaf,host,self.folder)
+            if ready and settings.get("uploaded"):
+                chain = (self.folder/(settings["uploaded"]+".pem")).read_text()
+                ready = cert_der(leaf) == cert_der(chain)
+        except (OSError, ValueError, subprocess.SubprocessError):
+            ready = False
+        with self.lock:
+            if settings == self.read() and self.ready != ready:
+                self.render(settings,ready)
+                self.ready = ready
+
+    def watch(self):
+        def monitor():
+            while True:
+                self.check()
+                time.sleep(5)
+        threading.Thread(target=monitor,daemon=True).start()
+
+
+def cert_der(chain):
+    first = chain.split("-----END CERTIFICATE-----",1)[0].strip()+"\n-----END CERTIFICATE-----"
+    return ssl.PEM_cert_to_DER_cert(first)
+
+
+def valid_leaf(chain,host,folder):
+    # A temporary trust anchor checks dates and DNS identity independently of the issuer.
+    with tempfile.TemporaryDirectory(dir=folder) as tmp:
+        pem = Path(tmp)/"leaf.pem"
+        pem.write_text(ssl.DER_cert_to_PEM_cert(cert_der(chain)))
+        result = subprocess.run(["openssl","verify","-partial_chain","-trusted",str(pem),
+                                 "-verify_hostname",host,str(pem)],capture_output=True,timeout=5)
+        return result.returncode == 0

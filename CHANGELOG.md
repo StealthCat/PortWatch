@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.4.0
+
+1. Allow HTTP login and setup on LAN addresses while Caddy waits for a usable certificate. [PR #6](https://github.com/StealthCat/PortWatch/pull/6)
+2. Upload and replace a PEM certificate chain and private key in Settings, or select ACME issuance.
+3. Redesign the console, login and settings pages with a shared black-and-cyan theme, responsive layouts, switch graphics and live endpoint counts.
+
 ## 1.3.1
 
 1. Show validation messages reliably, limit failed sign-ins per client address without locking accounts, and keep monitoring when alert bookkeeping fails. [PR #5](https://github.com/StealthCat/PortWatch/pull/5)

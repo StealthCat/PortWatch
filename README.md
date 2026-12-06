@@ -6,7 +6,7 @@ PortWatch requires a login. After starting the stack, create the first administr
 docker compose exec portwatch python accounts.py bob
 ```
 
-Enter a password of at least 12 characters at the prompt. Sign in over HTTPS or localhost. Existing installations also need this step when upgrading from management tokens. **Settings → Users & notifications** lets administrators add and remove users, change roles and reset passwords. Viewers can monitor the dashboard. Password and role changes revoke that user's sessions. Sessions expire after 12 hours. Ten failed sign-ins for a username from one client address pause further attempts from that address for up to five minutes; other addresses are unaffected. Preserve the state volume containing your users and sessions.
+Enter a password of at least 12 characters at the prompt. Sign in over HTTP during initial setup, or over HTTPS once configured. Existing installations also need this step when upgrading from management tokens. **Settings → Users & notifications** lets administrators add and remove users, change roles and reset passwords. Viewers can monitor the dashboard. Password and role changes revoke that user's sessions. Sessions expire after 12 hours. Ten failed sign-ins for a username from one client address pause further attempts from that address for up to five minutes; other addresses are unaffected. Preserve the state volume containing your users and sessions.
 
 New deployments start with zero endpoints. **Settings → UniFi & monitoring** configures the API URL and key. The dashboard checks authenticated site listing every minute, including in dry run. An absent URL or key shows Unconfigured. Up means the controller answered with a valid site listing; PoE action permission is tested only when an actual cycle is requested.
 
@@ -53,12 +53,20 @@ Before the first pull of this release, run the following commands from the deplo
 
 Subsequent pulls leave .env alone. Compare .env.sample when adopting new settings.
 
-## Caddy and ACME
+## Caddy and certificates
+
+HTTP works on the LAN bind address and published HTTP port during setup, including login and settings. HTTP sends credentials and uploaded key material without transport encryption. Use a trusted network or an SSH tunnel for initial setup.
+
+In **Settings → Certificates**, choose **HTTP only**, **Automatic · ACME**, or **Upload certificate**. For uploads select a PEM chain (leaf first) and matching unencrypted PEM private key. The server checks the key pair, validity dates and hostname before applying the update. Replace both files to rotate a certificate. Private keys are stored in the managed volume with mode 0600 and never returned to the browser. Protect backups of that volume.
+
+PortWatch checks Caddy's local TLS listener roughly every five seconds. HTTP remains available during issuance or failed setup. Once the configured hostname serves a valid certificate, Caddy redirects HTTP to the configured HTTPS port. Localhost remains available for recovery. Clients must trust the certificate's issuer.
+
+### Automatic ACME issuance
 
 Compose publishes Caddy on the configured IPv4 and IPv6 addresses. PortWatch listens inside the Compose network. PORTWATCH_PORT controls HTTP (default 8080) and PORTWATCH_HTTPS_PORT controls HTTPS (default 443). Clean installations start in HTTP mode.
 
 1. Start the stack and sign in as an administrator.
-2. Open **TLS settings** in PortWatch using localhost, an SSH tunnel to localhost, or existing HTTPS.
+2. Open **Settings → Certificates** in PortWatch.
 3. Enter the DNS hostname, the full HTTPS ACME directory URL, and optionally paste the PEM root certificate for a private ACME server. Enable HTTPS and save. The default directory is Let's Encrypt production. A private issuer can use its own directory, for example `https://ca.example.net/acme/acme/directory`.
 4. Point the hostname at Caddy. The CA must reach the requested hostname on TCP 80 for HTTP-01 or TCP 443 for TLS-ALPN-01. Set PORTWATCH_PORT=80 or forward 80 to the published HTTP port to use HTTP-01. With loopback-only binds, provide forwarding or change the bindings for CA reachability.
 5. Follow `docker compose logs -f caddy` for issuance and open the configured HTTPS hostname. Saving settings requests a reload. Issuance and client trust are separate: devices browsing a private-CA site must trust its issuing chain.
@@ -73,7 +81,7 @@ The controller must support the Network Integration API's Execute Port Action op
 
 ## Web settings
 
-Open **Settings** over HTTPS or localhost and sign in as an administrator. **Endpoints** adds or removes monitored devices, sets the UniFi site/switch/physical PoE port and timers, and adds multiple HTTP or TCP service ports to the same device. **UniFi & monitoring** manages the controller URL, write-only API key, dry-run/live mode . **TLS & ACME** opens certificate settings.
+Open **Settings** and sign in as an administrator. **Endpoints** adds or removes monitored devices, sets the UniFi site/switch/physical PoE port and timers, and adds multiple HTTP or TCP service ports to the same device. **UniFi & monitoring** manages the controller URL, write-only API key, dry-run/live mode . **TLS & ACME** opens certificate settings.
 
 For a port check, enter an HTTP URL (including its port) or a TCP host and port. Use **Test grab** before saving to see the actual status and response. Select response text to build the rule or enter it directly, then grab again to check the result. The test uses the draft check, including its optional TCP request, and never submits a PoE action. HTTP status is checked alongside the response rule.
 
