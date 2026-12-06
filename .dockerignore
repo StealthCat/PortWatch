@@ -10,3 +10,8 @@
 
 !settings.html
 !management.py
+
+!accounts.html
+!login.html
+!accounts.py
+!integrations.py

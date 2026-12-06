@@ -36,13 +36,12 @@ class Preferences:
                 raise Conflict("Settings changed. Reload settings before saving.")
             cfg = validate(payload.get("config"))
             updated = dict(self.data, config=cfg, revision=self.data.get("revision", 0) + 1)
-            for field in ("key", "admin"):
+            updated.pop("admin", None)
+            for field in ("key",):
                 if field in payload:
                     value = payload[field]
                     if not isinstance(value, str) or any(not 33 <= ord(ch) <= 126 for ch in value):
                         raise ValueError("Credentials must use printable characters without spaces")
-                    if field == "admin" and len(value) < 16:
-                        raise ValueError("Use at least 16 characters for the new management token")
                     updated[field] = value
             key = updated.get("key", os.getenv("UNIFI_API_KEY", ""))
             if key and current["api_base"] != cfg["api_base"] and "key" not in payload:

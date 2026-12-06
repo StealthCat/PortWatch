@@ -25,11 +25,12 @@ for attempt in {1..30}; do
 done
 jq -n --rawfile root "$tmp/root.pem" '{enabled:true,hostname:"watch.example.test",directory:"https://issuer.example.test:9000/acme/local/directory",root:$root}' > "$tmp/settings.json"
 url=http://127.0.0.1:8080/api/tls
-test "$(curl -s -o /dev/null -w '%{http_code}' "$url")" = 403
-curl -fsS -H "Authorization: Bearer $PORTWATCH_ADMIN_TOKEN" -H 'Content-Type: application/json' --data-binary @"$tmp/settings.json" "$url"
+test "$(curl -s -o /dev/null -w '%{http_code}' "$url")" = 401
+curl -fsS -c "$tmp/cookies" -H 'Content-Type: application/json' -d "$(jq -nc --arg p "$CI_PASS" '{name:"ci-admin",password:$p}')" http://127.0.0.1:8080/api/login
+curl -fsS -b "$tmp/cookies" -H 'Content-Type: application/json' --data-binary @"$tmp/settings.json" "$url"
 for attempt in {1..60}; do
   if curl --max-time 3 --noproxy '*' --cacert "$tmp/root.pem" --resolve watch.example.test:443:127.0.0.1 \
-    -fsS https://watch.example.test/api/status | jq -e '.dry_run == true'; then exit 0; fi
+    -fsS https://watch.example.test/login | grep -q 'Sign in'; then exit 0; fi
   sleep 2
 done
 docker compose logs caddy
