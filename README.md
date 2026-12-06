@@ -1,14 +1,14 @@
 # PortWatch
 
-Open the read-only dashboard at http://localhost:8080 on the Docker host. Select a device to see its latest probe results, failure countdown, switch and port, and recent in-memory activity. Compose binds the unauthenticated dashboard to loopback. Use an SSH port forward for remote viewing, for example `ssh -L 8080:127.0.0.1:8080 user@docker-host`.
+Open the dashboard at http://localhost:8080 on the Docker host. Select a device to see its latest probe results, failure countdown, switch and port, and recent in-memory activity. Compose binds the unauthenticated dashboard to loopback. Use an SSH port forward for remote viewing, for example `ssh -L 8080:127.0.0.1:8080 user@docker-host`.
 
 Run a Docker Compose watchdog on a host that stays powered when a monitored device's PoE port cycles. Configure one or more devices, each mapped to one physical UniFi switch port. Each device has an independent monitoring loop.
 
 ## Start in dry-run mode
 
-Set PORTWATCH_BIND_IPV4, PORTWATCH_BIND_IPV6 and PORTWATCH_PORT in the included .env. Defaults publish the dashboard on 127.0.0.1 and ::1, port 8080. Use addresses assigned to the Docker host for LAN access. Enter IPv6 without brackets in .env and use brackets in the browser URL, for example http://[::1]:8080. The dashboard has no login. Publish to trusted interfaces only. Recreate the container after changing a binding.
+On a fresh clone, copy the template once with `cp -n .env.sample .env`. Git ignores your .env. Set PORTWATCH_BIND_IPV4, PORTWATCH_BIND_IPV6 and PORTWATCH_PORT in your local .env. Defaults publish the dashboard on 127.0.0.1 and ::1, port 8080. Use addresses assigned to the Docker host for LAN access. Enter IPv6 without brackets in .env and use brackets in the browser URL, for example http://[::1]:8080. The dashboard has no login. Publish to trusted interfaces only. Recreate the container after changing a binding.
 
-Keep credentials in the shell or an ignored .env.local. With a local override, use `docker compose --env-file .env --env-file .env.local up -d --force-recreate`. Keep the checked-in .env free of secrets.
+Keep credentials in the shell or an ignored .env.local. With a local override, use `docker compose --env-file .env --env-file .env.local up -d --force-recreate`. The ignored .env can also hold deployment credentials. Set permissions with `chmod 600 .env`.
 
 1. Extract the archive, enter the portwatch directory and edit watch.toml. The repeater hostname, health path, IDs and port are examples. Use addresses reachable from the container.
 2. Set api_base to your local Network Integration API v1 base. For UniFi OS the usual form is https://CONSOLE/proxy/network/integration/v1. In UniFi Network's Integrations section, consult the local API documentation and create an API key authorized for the port action.
@@ -23,6 +23,37 @@ docker compose logs -f portwatch
 ```
 
 For commissioning, point a check at a test endpoint and deliberately return an unexpected response long enough to see the dry-run decision. Restore the expected response and confirm recovery in the logs.
+
+## Upgrading from the tracked .env in 1.0.0
+
+Before the first pull of this release, run the following commands from the deployment checkout. The temporary copy preserves even an unchanged original, which Git removes during this migration. If the pull fails, the saved copy remains in the printed path.
+
+```sh
+(
+  set -eu
+  backup=$(mktemp)
+  echo "Saved deployment settings at $backup"
+  cp .env "$backup"
+  git restore --source=HEAD --staged --worktree -- .env
+  git pull --ff-only
+  install -m 600 "$backup" .env
+  rm "$backup"
+)
+```
+
+Subsequent pulls leave .env alone. Compare .env.sample when adopting new settings.
+
+## Caddy and ACME
+
+Compose publishes Caddy on the configured IPv4 and IPv6 addresses. PortWatch listens inside the Compose network. PORTWATCH_PORT controls HTTP (default 8080) and PORTWATCH_HTTPS_PORT controls HTTPS (default 443). Clean installations start in HTTP mode.
+
+1. Generate a management token with `openssl rand -hex 32`, set PORTWATCH_ADMIN_TOKEN in .env, and run `docker compose up -d --build`.
+2. Open **TLS settings** in PortWatch using localhost, an SSH tunnel to localhost, or existing HTTPS. Enter the management token. It authorizes TLS configuration only. Monitoring status remains readable by anyone with dashboard access.
+3. Enter the DNS hostname, the full HTTPS ACME directory URL, and optionally paste the PEM root certificate for a private ACME server. Enable HTTPS and save. The default directory is Let's Encrypt production. A private issuer can use its own directory, for example `https://ca.example.net/acme/acme/directory`.
+4. Point the hostname at Caddy. The CA must reach the requested hostname on TCP 80 for HTTP-01 or TCP 443 for TLS-ALPN-01. Set PORTWATCH_PORT=80 or forward 80 to the published HTTP port to use HTTP-01. With loopback-only binds, provide forwarding or change the bindings for CA reachability.
+5. Follow `docker compose logs -f caddy` for issuance and open the configured HTTPS hostname. Saving settings requests a reload. Issuance and client trust are separate: devices browsing a private-CA site must trust its issuing chain.
+
+PortWatch writes the managed Caddyfile atomically. Caddy watches it and retains certificates and ACME accounts in its data volume. Keep the named volumes across upgrades. To recover from an unusable TLS configuration, access the original HTTP endpoint using localhost (or an SSH tunnel to it), unlock TLS settings and correct or disable HTTPS. Caddy's administration endpoint stays inside its container.
 
 ## Enable live operation
 

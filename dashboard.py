@@ -1,5 +1,7 @@
 """Read-only snapshots for the local dashboard."""
 import json
+import os
+from tls_settings import Settings
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -50,10 +52,20 @@ class Dashboard:
         dashboard = self
         page = (ROOT / "dashboard.html").read_bytes()
 
+        settings_page = (ROOT / "tls.html").read_bytes()
+        settings = Settings(os.getenv("PORTWATCH_PROXY_DIR", "/managed"),
+                            os.getenv("PORTWATCH_ADMIN_TOKEN", ""), os.getenv("PORTWATCH_HTTPS_PORT", "443"))
+
         class Handler(BaseHTTPRequestHandler):
             def do_GET(self):
                 if self.path == "/":
                     data, content_type = page, "text/html; charset=utf-8"
+                elif self.path == "/settings/tls":
+                    data, content_type = settings_page, "text/html; charset=utf-8"
+                elif self.path == "/api/tls":
+                    if not self.authorize():
+                        return
+                    data, content_type = json.dumps(settings.read()).encode(), "application/json"
                 elif self.path == "/api/status":
                     with dashboard.lock:
                         data = json.dumps(dict(version=VERSION, dry_run=dashboard.dry_run,
@@ -68,6 +80,32 @@ class Dashboard:
                 self.send_header("Content-Length", str(len(data)))
                 self.end_headers()
                 self.wfile.write(data)
+
+            def authorize(self):
+                if not settings.authorized(self.headers.get("Authorization", "")):
+                    self.send_error(403, "Set PORTWATCH_ADMIN_TOKEN and enter its value to manage TLS")
+                    return False
+                return True
+
+            def do_POST(self):
+                if self.path != "/api/tls":
+                    self.send_error(404)
+                    return
+                if not self.authorize():
+                    return
+                if self.headers.get_content_type() != "application/json":
+                    self.send_error(415)
+                    return
+                try:
+                    size = int(self.headers.get("Content-Length", "0"))
+                    if not 0 < size <= 65536:
+                        raise ValueError("Invalid request size")
+                    settings.save(json.loads(self.rfile.read(size)))
+                except (ValueError, UnicodeError) as exc:
+                    self.send_error(400, str(exc))
+                    return
+                self.send_response(204)
+                self.end_headers()
 
             def log_message(self, *args):
                 pass

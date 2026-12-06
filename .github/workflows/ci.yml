@@ -4,6 +4,8 @@ permissions:
   contents: read
 jobs:
   verify:
+    env:
+      PORTWATCH_ADMIN_TOKEN: portwatch-ci-fixture
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -26,5 +28,7 @@ jobs:
           docker compose up -d
           curl --retry 15 --retry-all-errors --retry-delay 1 -fsS http://127.0.0.1:8080/api/status | python -c "import json,sys; assert json.load(sys.stdin)['dry_run']"
           curl --noproxy '*' -g -6 -fsS 'http://[::1]:8080/api/status' | python -c "import json,sys; assert json.load(sys.stdin)['dry_run']"
+      - name: Issue a certificate from an isolated test ACME server
+        run: bash tools/test_acme.sh
       - if: always()
         run: docker compose down -v

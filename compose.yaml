@@ -1,18 +1,40 @@
 services:
   portwatch:
     build: .
-    ports:
-      - "${PORTWATCH_BIND_IPV4:-127.0.0.1}:${PORTWATCH_PORT:-8080}:8080"
-      - "[${PORTWATCH_BIND_IPV6:-::1}]:${PORTWATCH_PORT:-8080}:8080"
     restart: unless-stopped
     init: true
     read_only: true
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
     environment:
+      PORTWATCH_HTTPS_PORT: ${PORTWATCH_HTTPS_PORT:-443}
+      PORTWATCH_ADMIN_TOKEN: ${PORTWATCH_ADMIN_TOKEN:-}
       UNIFI_API_KEY: ${UNIFI_API_KEY:-}
     volumes:
       - ./watch.toml:/config/watch.toml:ro
       - state:/state
+      - proxy_config:/managed
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      - portwatch
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        until test -s /managed/Caddyfile; do sleep 1; done
+        exec caddy run --config /managed/Caddyfile --adapter caddyfile --watch
+    ports:
+      - "${PORTWATCH_BIND_IPV4:-127.0.0.1}:${PORTWATCH_PORT:-8080}:80"
+      - "[${PORTWATCH_BIND_IPV6:-::1}]:${PORTWATCH_PORT:-8080}:80"
+      - "${PORTWATCH_BIND_IPV4:-127.0.0.1}:${PORTWATCH_HTTPS_PORT:-443}:443"
+      - "[${PORTWATCH_BIND_IPV6:-::1}]:${PORTWATCH_HTTPS_PORT:-443}:443"
+    volumes:
+      - proxy_config:/managed:ro
+      - caddy_data:/data
+      - caddy_config:/config
 volumes:
   state: {}
+  proxy_config: {}
+  caddy_data: {}
+  caddy_config: {}

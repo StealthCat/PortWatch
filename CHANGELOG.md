@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.1.0
+
+1. Ship `.env.sample` and ignore deployment-specific `.env` files. [PR #1](https://github.com/StealthCat/PortWatch/pull/1)
+2. Serve PortWatch through Caddy and manage the dashboard hostname, ACME directory and private CA trust in PortWatch.
+
 ## 1.0.0
 
 1. Monitor HTTP and TCP responses and cycle a configured UniFi PoE port after sustained failure. Dry-run mode previews actions and persistent incident reservations suppress repeated resets.

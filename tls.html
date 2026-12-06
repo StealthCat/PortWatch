@@ -1,0 +1,22 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>TLS settings · PortWatch</title>
+<style>
+:root{color-scheme:dark;font:16px system-ui;background:#000;color:#ecf6ff}body{max-width:680px;margin:5vh auto;padding:20px}a{color:#00ceff}form,section{padding:20px;margin:16px 0;border:1px solid #176382;border-radius:14px;background:#050a0f}label{display:block;margin:12px 0}input:not([type=checkbox]),textarea{display:block;background:black;color:white;border:1px solid #426071;border-radius:6px;padding:9px;width:95%}button{padding:9px 18px;border-radius:6px;background:#00cfff;color:#041218;font-weight:bold;cursor:pointer}p{color:#bed2e0}
+</style><a href="/">← Dashboard</a><h1>TLS settings</h1>
+<section><label>Management token<input id="token" type="password" autocomplete="off"></label><button id="load">Unlock settings</button></section>
+<form hidden id="settings"><label><input type="checkbox" id="enabled"> Enable HTTPS</label>
+<label>Dashboard hostname<input id="hostname" placeholder="portwatch.example.net"></label>
+<label>ACME directory URL<input type="url" id="directory" required></label>
+<label>ACME server CA certificate (optional PEM bundle)<textarea rows="5" id="root"></textarea></label>
+<button>Save settings</button></form><p id="message" role="status"></p>
+<script>
+const el=id=>document.getElementById(id);
+const fields=["enabled","hostname","directory","root"];
+async function call(method,body){
+ if(!window.isSecureContext)throw Error("Use HTTPS or open localhost through an SSH tunnel to manage TLS.");
+ const r=await fetch("/api/tls",{method,headers:{Authorization:"Bearer "+el("token").value,"Content-Type":"application/json"},body:body&&JSON.stringify(body)});
+ if(!r.ok){const page=new DOMParser().parseFromString(await r.text(),"text/html");throw Error(page.querySelector("p")?.textContent||"Settings request failed")}
+ return method==="GET"?r.json():null
+}
+el("load").onclick=async()=>{try{const data=await call("GET");for(const k of fields){if(k==="enabled")el(k).checked=data[k];else el(k).value=data[k]}el("settings").hidden=false;el("message").textContent=""}catch(e){el("settings").hidden=true;el("message").textContent=e.message}};
+el("settings").onsubmit=async e=>{e.preventDefault();try{await call("POST",Object.fromEntries(fields.map(k=>[k,k==="enabled"?el(k).checked:el(k).value])));el("message").textContent="Configuration saved. Caddy reloads automatically. Check its logs for certificate issuance."}catch(err){el("message").textContent=err.message}};
+</script></html>
