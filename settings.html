@@ -51,12 +51,19 @@ function adoptHost(d){
  }
 }
 function endpoint(){return {name:"New endpoint",host:"",site_id:"",switch_id:"",port:0,interval_seconds:15,failure_seconds:180,recovery_seconds:120,check:[blankCheck()]}}
+const binaryPresets={
+ "RDP negotiation":[3389,"rdp-negotiate","Sends a binary RDP negotiation request without signing in."],
+ "Microsoft SQL Server":[1433,"mssql","Reads the server version from a TDS PRELOGIN response."],
+ "MySQL":[3306,"mysql","Reads the server version from the initial MySQL greeting."],
+ "PostgreSQL":[5432,"postgresql","Checks for a PostgreSQL response to SSL negotiation. Either TLS response passes."]
+};
 function checkSummary(c,d){
  if(c.type==="dns")return ["DNS",(c.host?c.host+" · ":"")+(c.record||"A")+" "+(c.name||"(no name)")+(c.port?" · port "+c.port:""),c.match?c.match.mode+" match":c.contains?"contains text":"any answer"].join(" · ");
  const own=c.type==="tcp"?c.host:c.url;
  const where=c.type==="tcp"?(own?own+":":"port ")+c.port:own||c.scheme.toUpperCase()+(c.port?" port "+c.port:"")+" "+(c.path||"/");
- const rule=c.match?c.match.mode+" match":c.contains?"contains text":c.type==="http"?"status "+c.status:c.send||c.wire?"send and connect":"connect only";
- return [c.type==="tcp"?"TCP":own?"HTTP":"",where,c.method==="HEAD"?"HEAD":"",rule,c.tls_trust==="unverified"?"TLS verification off":""].filter(Boolean).join(" · ");
+ const preset=Object.keys(binaryPresets).find(k=>binaryPresets[k][1]===c.wire);
+ const rule=c.match?c.match.mode+" match":c.contains?"contains text":c.type==="http"?"status "+c.status:preset&&c.wire!=="rdp-negotiate"?"protocol handshake":c.send||c.wire?"send and connect":"connect only";
+ return [c.type==="tcp"?preset||"TCP":own?"HTTP":"",where,c.method==="HEAD"?"HEAD":"",rule,c.tls_trust==="unverified"?"TLS verification off":""].filter(Boolean).join(" · ");
 }
 const trustLabels={system:"System trust store",acme:"Use saved ACME root CA",unifi:"Use saved UniFi controller CA",unverified:"Skip certificate verification"};
 function switchWebScheme(c,scheme){
@@ -81,12 +88,13 @@ function addCheck(parent,d,c,i){
  if(c.type==="tcp"){if("host" in c)field(grid,c,"host","Host override");field(grid,c,"port","Service port",{number:true});const presets={
  "HTTP GET":[80,"GET / HTTP/1.0\r\nConnection: close\r\n\r\n"],
  "HTTP HEAD":[80,"HEAD / HTTP/1.0\r\nConnection: close\r\n\r\n"],
- "SSH identification":[22,"SSH-2.0-PortWatch\r\n"],"RDP negotiation":[3389,null],
+ "SSH identification":[22,"SSH-2.0-PortWatch\r\n"],
  "SMTP EHLO":[25,"EHLO portwatch.local\r\n"],"Redis PING":[6379,"PING\r\n"],
  "FTP banner":[21,""],"IMAP capability":[143,"a1 CAPABILITY\r\n"]};
- const active=Object.keys(presets).find(k=>c.wire?k==="RDP negotiation":presets[k][1]&&presets[k][0]===c.port&&presets[k][1]===c.send)||"Custom";
+ const wirePreset=Object.keys(binaryPresets).find(k=>binaryPresets[k][1]===c.wire);
+ const active=wirePreset||Object.keys(presets).find(k=>presets[k][1]&&presets[k][0]===c.port&&presets[k][1]===c.send)||"Custom";
  const choice={preset:active};
- field(grid,choice,"preset","Send preset",{choices:["Custom","HTTPS GET","HTTPS HEAD",...Object.keys(presets)],onchange:()=>{
+ field(grid,choice,"preset","Send preset",{choices:["Custom","HTTPS GET","HTTPS HEAD",...Object.keys(presets),...Object.keys(binaryPresets)],onchange:()=>{
  if(choice.preset.startsWith("HTTPS ")){
    const web={...blankCheck("https"),method:choice.preset.split(" ")[1],include_headers:true,timeout_seconds:c.timeout_seconds};
    if(c.host && c.host!==d.host){
@@ -97,8 +105,10 @@ function addCheck(parent,d,c,i){
    if(c.contains)web.contains=c.contains;
    d.check[i]=web;draw();return;
  }
- const p=presets[choice.preset];delete c.wire;if(p){delete c.send;c.port=p[0];if(p[1]===null)c.wire="rdp-negotiate";else if(p[1])c.send=p[1]}draw()}});
- if(!c.wire)field(grid,c,"send","Send on connect (optional, lines end with CRLF)",{multi:true,crlf:true});else grid.append(node("small","Sends a binary RDP negotiation request without signing in."))}
+ const p=presets[choice.preset],binary=binaryPresets[choice.preset];delete c.wire;
+ if(binary){delete c.send;[c.port,c.wire]=binary}
+ else if(p){delete c.send;c.port=p[0];if(p[1])c.send=p[1]}draw()}});
+ if(!c.wire)field(grid,c,"send","Send on connect (optional, lines end with CRLF)",{multi:true,crlf:true});else grid.append(node("small",binaryPresets[wirePreset][2]))}
  else if(c.type==="dns"){if("host" in c)field(grid,c,"host","Host override");
   field(grid,c,"name","Name to look up",{placeholder:"example.com"});
   if(!c.record)c.record="A";field(grid,c,"record","Record type",{choices:["A","AAAA","CNAME","MX","NS","PTR","SOA","SRV","TXT"]});

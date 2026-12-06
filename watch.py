@@ -23,6 +23,7 @@ import urllib.request
 import uuid
 from contextlib import closing, nullcontext
 from urllib.parse import urlsplit
+import database_checks
 
 LOG = logging.getLogger("portwatch")
 LIMIT = 1024 * 1024
@@ -272,7 +273,7 @@ def validate_check(c, at="check", host=None):
             raise ValueError(f"{at}: record must be one of {', '.join(DNS_RECORDS)}")
     else:
         raise ValueError("unknown check type")
-    if "wire" in c and (c["wire"] != "rdp-negotiate" or "send" in c):
+    if "wire" in c and (c["wire"] not in ("rdp-negotiate", *database_checks.NAMES) or "send" in c):
         raise ValueError("Invalid binary preset or conflicting text request")
     for key in ("send", "contains"):
         if key in c and (not isinstance(c[key], str) or not c[key]):
@@ -480,6 +481,13 @@ def capture(c, early=False):
     def satisfied():
         return early and wanted and matches(c, raw.decode("utf-8", errors="replace"))
 
+    if c.get("wire") in database_checks.NAMES:
+        with socket.create_connection((c["host"], c["port"]), c["timeout_seconds"]) as conn:
+            try:
+                text = database_checks.greeting(conn, c["wire"])
+            except ValueError as exc:
+                return dict(status=None, text="", truncated=False, result=str(exc))
+        return dict(status=None, text=text, truncated=False, result="ok" if matches(c, text) else "response pattern missing")
     if c["type"] == "dns":
         result, text = dns_query(c)
         if result == "ok" and not matches(c, text):
@@ -533,7 +541,7 @@ def capture(c, early=False):
 
 
 def probe(c):
-    if "match" in c or c["type"] == "dns" or (c.get("contains") and (c.get("method") == "HEAD" or c.get("include_headers"))):
+    if c.get("wire") in database_checks.NAMES or "match" in c or c["type"] == "dns" or (c.get("contains") and (c.get("method") == "HEAD" or c.get("include_headers"))):
         return capture(c, early=True)["result"]
     needle = c.get("contains", "").encode()
     timeout = c["timeout_seconds"]

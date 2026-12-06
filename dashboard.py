@@ -1,5 +1,6 @@
 """Read-only snapshots for the local dashboard."""
 import html
+import database_checks
 import json
 import logging
 import os
@@ -46,9 +47,10 @@ class Dashboard:
                     label = f"DNS {c['record']}"
                     expected = "Answered"
                 else:
-                    name = f"TCP :{c['port']}"
-                    label = f"TCP {c['port']}"
-                    expected = "Connected"
+                    service = database_checks.NAMES.get(c.get("wire"), "TCP")
+                    name = f"{service} :{c['port']}"
+                    label = f"{service} {c['port']}"
+                    expected = "Connected" if service == "TCP" else "Protocol handshake"
                 if "contains" in c:
                     expected += " + " + c["contains"]
                 if "match" in c:
