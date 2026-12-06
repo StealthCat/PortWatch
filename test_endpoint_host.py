@@ -67,7 +67,7 @@ class EndpointHostTests(unittest.TestCase):
     def test_probes_and_dashboard_use_the_resolved_address(self):
         d = watch.validate(config(device()))["device"][0]
         board = dashboard.Dashboard(config(d))
-        self.assertEqual([c["name"] for c in board.devices["camera"]["checks"]], ["TCP :22", "HTTP /health", "HTTP /"])
+        self.assertEqual([c["name"] for c in board.devices["camera"]["checks"]], ["TCP :22", "HTTPS /health", "HTTP /"])
         seen = []
         with tempfile.TemporaryDirectory() as tmp:
             path = str(Path(tmp) / "db")
