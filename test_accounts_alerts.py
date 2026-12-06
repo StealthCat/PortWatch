@@ -1,5 +1,9 @@
+import http.client
 import json
+import logging
+import os
 import tempfile
+import urllib.error
 import unittest
 from pathlib import Path
 from contextlib import closing
@@ -63,3 +67,156 @@ class Features(unittest.TestCase):
                 service.deliver()
                 with closing(service.db()) as db:
                     self.assertEqual(db.execute("SELECT count(*) FROM push_queue").fetchone()[0],2)
+
+    def test_login_throttle_is_per_source(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            users = Accounts(Path(tmp) / "state")
+            users.change(dict(name="bob", password="a-long-password", role="admin"), bootstrap=True)
+            with patch("accounts.hashlib.pbkdf2_hmac", wraps=__import__("hashlib").pbkdf2_hmac) as hashed:
+                for _ in range(12):
+                    self.assertIsNone(users.login("bob", "wrong-password", "203.0.113.9"))
+                    self.assertIsNone(users.login("nobody", "wrong-password", "203.0.113.9"))
+                # Ten guesses per name are hashed; later ones are refused without work.
+                self.assertEqual(hashed.call_count, 20)
+            # The guessing address is limited, even with the right password ...
+            self.assertIsNone(users.login("bob", "a-long-password", "203.0.113.9"))
+            # ... but the administrator signing in from elsewhere is not locked out.
+            self.assertTrue(users.login("bob", "a-long-password", "198.51.100.7"))
+            # A password changed while a sign-in is being hashed does not yield a session.
+            real = __import__("hashlib").pbkdf2_hmac
+
+            def racing(*args):
+                digest = real(*args)
+                with closing(users.db()) as db, db:
+                    db.execute("UPDATE accounts SET digest=? WHERE name='bob'", (b"changed",))
+                return digest
+
+            with patch("accounts.hashlib.pbkdf2_hmac", side_effect=racing):
+                self.assertIsNone(users.login("bob", "a-long-password", "198.51.100.8"))
+
+    def test_rejected_alerts_are_dropped(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            service = Integrations(Path(tmp) / "state", "", "")
+            service.save(dict(enabled=True, token="app", user="user", grace=5))
+
+            def queued():
+                with closing(service.db()) as db:
+                    return db.execute("SELECT count(*),max(tries) FROM push_queue").fetchone()
+
+            service.observe("target", "radio", False, False)
+            refused = urllib.error.HTTPError("https://api.pushover.net", 400, "Bad Request", {}, None)
+            with patch("integrations.client") as client, self.assertLogs(level="ERROR"):
+                client.return_value.open.side_effect = refused
+                service.deliver()
+            self.assertEqual(queued()[0], 0)
+            self.assertIn("rejected", service.settings()["error"])
+            # Outages and rate limits are retried, up to a ceiling.
+            service.observe("other", "radio", False, False)
+            busy = urllib.error.HTTPError("https://api.pushover.net", 429, "Slow down", {}, None)
+            with patch("integrations.client") as client, self.assertLogs(level="WARNING"):
+                client.return_value.open.side_effect = busy
+                service.deliver()
+            self.assertEqual(queued(), (1, 1))
+            import integrations
+            with closing(service.db()) as db, db:
+                db.execute("UPDATE push_queue SET next=0,tries=?", (integrations.MAX_TRIES - 1,))
+            with patch("integrations.client") as client, self.assertLogs(level="ERROR"):
+                client.return_value.open.side_effect = TimeoutError()
+                service.deliver()
+            self.assertEqual(queued()[0], 0)
+            # The queue keeps only the newest alerts while delivery is failing.
+            for number in range(integrations.QUEUE_LIMIT + 5):
+                service.observe(f"t{number}", "radio", False, False)
+            self.assertEqual(queued()[0], integrations.QUEUE_LIMIT)
+            service.save(dict(enabled=True, grace=5))
+            self.assertEqual(service.settings()["error"], "")
+
+    def test_alert_failure_does_not_stop_monitoring(self):
+        import watch
+        cfg = dict(dry_run=True, api_base="https://example.test/api")
+        d = dict(name="radio", site_id="s", switch_id="w", port=1, interval_seconds=1,
+                 failure_seconds=5, recovery_seconds=5, check=[{}])
+        board = MagicMock(retired=False)
+        board.integrations.observe.side_effect = __import__("sqlite3").OperationalError("database is locked")
+        with tempfile.TemporaryDirectory() as tmp:
+            path = str(Path(tmp) / "db")
+            with closing(__import__("sqlite3").connect(path)) as db:
+                db.execute("CREATE TABLE incidents(target TEXT, mode TEXT, PRIMARY KEY(target, mode))")
+            with patch.object(watch, "sample", side_effect=["bad", "bad", "bad"]), patch.object(watch.time, "sleep"), \
+                 self.assertLogs("portwatch", "ERROR") as logs, self.assertRaises(StopIteration):
+                watch.monitor(cfg, d, path, None, board)
+        self.assertEqual(board.integrations.observe.call_count, 3)
+        self.assertEqual(board.update.call_count, 3)
+        self.assertIn("alert state update failed", logs.output[0])
+
+    def test_http_access_rules(self):
+        import dashboard
+        import management
+        import watch
+        cfg = watch.validate(dict(dry_run=True, api_base="", device=[]))
+        with tempfile.TemporaryDirectory() as tmp, \
+             patch.dict(os.environ, STATE_DB=str(Path(tmp) / "watch.sqlite"), PORTWATCH_PROXY_DIR=tmp), \
+             patch.object(Integrations, "start"):
+            users = Accounts(os.environ["STATE_DB"])
+            users.change(dict(name="root", password="a-long-password", role="admin"), bootstrap=True)
+            users.change(dict(name="guest", password="other-password", role="viewer"))
+            server = dashboard.Dashboard(cfg).serve(management.Preferences(Path(tmp) / "preferences.json"), cfg,
+                                                    ("127.0.0.1", 0))
+            self.addCleanup(server.server_close)
+            self.addCleanup(server.shutdown)
+
+            def call(method, path, body=None, cookie="", source=None):
+                conn = http.client.HTTPConnection("127.0.0.1", server.server_address[1], timeout=10)
+                headers = {"Cookie": cookie}
+                if body is not None:
+                    headers["Content-Type"] = "application/json"
+                if source:
+                    headers["X-Forwarded-For"] = source
+                conn.request(method, path, None if body is None else json.dumps(body), headers)
+                response = conn.getresponse()
+                text = response.read().decode()
+                conn.close()
+                return response.status, text, response.getheader("Set-Cookie", "").split(";")[0]
+
+            def login(name, password, **extra):
+                return call("POST", "/api/login", dict(name=name, password=password), **extra)
+
+            admin, viewer = login("root", "a-long-password")[2], login("guest", "other-password")[2]
+            self.assertTrue(admin.startswith("pw_session=") and viewer.startswith("pw_session="))
+            pages = ["/settings", "/settings/accounts", "/settings/tls"]
+            reads = ["/api/settings", "/api/users", "/api/pushover", "/api/tls"]
+            writes = ["/api/settings", "/api/users", "/api/pushover", "/api/tls", "/api/grab", "/api/network"]
+            # Anonymous: only the sign-in page.
+            self.assertEqual(call("GET", "/login")[0], 200)
+            self.assertEqual([call("GET", p)[0] for p in ["/"] + pages], [303] * 4)
+            self.assertEqual([call("GET", p)[0] for p in ["/api/status"] + reads], [401] * 5)
+            self.assertEqual([call("POST", p, {})[0] for p in writes], [403] * 6)
+            # Viewer: the dashboard and its status only.
+            self.assertEqual([call("GET", p, cookie=viewer)[0] for p in ["/", "/api/status"]], [200, 200])
+            self.assertFalse(json.loads(call("GET", "/api/status", cookie=viewer)[1])["admin"])
+            self.assertEqual([call("GET", p, cookie=viewer)[0] for p in pages + reads], [403] * 7)
+            self.assertEqual([call("POST", p, {}, cookie=viewer)[0] for p in writes], [403] * 6)
+            # Administrator: everything, and secrets are never echoed.
+            self.assertEqual([call("GET", p, cookie=admin)[0] for p in ["/", "/api/status"] + pages + reads], [200] * 9)
+            self.assertNotIn("digest", call("GET", "/api/users", cookie=admin)[1])
+            self.assertEqual(call("GET", "/nothing", cookie=admin)[0], 404)
+            # Validation messages arrive intact, including non-Latin-1 text.
+            status, text, _ = call("POST", "/api/users", dict(name="new", role="viewer", password="short"), cookie=admin)
+            self.assertEqual(status, 400)
+            self.assertIn("<p>Use a password of 12–512 characters</p>", text)
+            device = dict(name="客厅", site_id="x", switch_id="x", port=1, interval_seconds=1, failure_seconds=1,
+                          recovery_seconds=1, check=[])
+            status, text, _ = call("POST", "/api/settings", dict(revision=0, config=dict(cfg, device=[device])), cookie=admin)
+            self.assertEqual(status, 400)
+            self.assertIn("客厅", text)
+            self.assertEqual(call("POST", "/api/users", {}, cookie=admin)[0], 400)
+            self.assertEqual(call("POST", "/api/network", dict(ipv4="127.0.0.1", ipv6="::1%x", http=1, https=2),
+                                  cookie=admin)[0], 400)
+            # Guessing from one address does not lock the administrator out from another.
+            for _ in range(10):
+                self.assertEqual(login("root", "wrong-password", source="203.0.113.9")[0], 401)
+            self.assertEqual(login("root", "a-long-password", source="203.0.113.9")[0], 401)
+            self.assertEqual(login("root", "a-long-password", source="198.51.100.7")[0], 204)
+            # Signing out revokes the session.
+            self.assertEqual(call("POST", "/api/logout", {}, cookie=viewer)[0], 204)
+            self.assertEqual(call("GET", "/api/status", cookie=viewer)[0], 401)

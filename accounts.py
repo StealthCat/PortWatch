@@ -64,21 +64,27 @@ class Accounts:
                         db.execute("UPDATE accounts SET salt=?,digest=? WHERE name=?",(salt,digest,name))
             db.execute("DELETE FROM sessions WHERE name=?",(name,))
 
-    def login(self, name, password):
+    def login(self, name, password, source=""):
+        """Return a session token, or None. Failed attempts are limited per client address and
+        username, so guesses from one address cannot lock the account for everyone else."""
         if not isinstance(name,str) or not isinstance(password,str) or len(password)>512 or len(name)>64:
             return None
         now = int(time.time())
+        with closing(self.db()) as db:
+            row = db.execute("SELECT salt,digest FROM accounts WHERE name=?",(name,)).fetchone()
+            key = f"{str(source)[:64]} {name if row else '!unknown'}"
+            attempt = db.execute("SELECT failures FROM attempts WHERE name=? AND until>?",(key,now)).fetchone()
+        if attempt and attempt[0]>=10:
+            return None
+        # Hash without holding the database: monitoring shares this file.
+        digest = hashlib.pbkdf2_hmac("sha256",password.encode(),row[0] if row else bytes(16),600000)
         with closing(self.db()) as db, db:
             db.execute("BEGIN IMMEDIATE")
             db.execute("DELETE FROM attempts WHERE until<=?",(now,))
             db.execute("DELETE FROM sessions WHERE expires<=?",(now,))
-            row = db.execute("SELECT salt,digest FROM accounts WHERE name=?",(name,)).fetchone()
-            key = name if row else "!unknown"
-            attempt = db.execute("SELECT failures FROM attempts WHERE name=?", (key,)).fetchone()
-            if attempt and attempt[0]>=10:
-                return None
-            digest = hashlib.pbkdf2_hmac("sha256",password.encode(),row[0] if row else bytes(16),600000)
-            if not row or not hmac.compare_digest(digest,row[1]):
+            # The password may have changed while hashing; compare with what is stored now.
+            current = db.execute("SELECT digest FROM accounts WHERE name=?",(name,)).fetchone()
+            if not row or not current or not hmac.compare_digest(digest,current[0]):
                 db.execute("INSERT INTO attempts VALUES(?,1,?) ON CONFLICT(name) DO UPDATE SET failures=failures+1",(key,now+300))
                 return None
             db.execute("DELETE FROM attempts WHERE name=?",(key,))

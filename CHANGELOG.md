@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.3.1
+
+1. Show validation messages reliably, limit failed sign-ins per client address without locking accounts, and keep monitoring when alert bookkeeping fails. [PR #5](https://github.com/StealthCat/PortWatch/pull/5)
+2. Pass pattern rules on streaming responses, drop alerts Pushover refuses, and validate addresses in the Compose override.
+
 ## 1.3.0
 
 1. Require user login, manage administrator and viewer accounts in Settings, and start with an empty monitor list. [PR #4](https://github.com/StealthCat/PortWatch/pull/4)

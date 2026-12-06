@@ -65,10 +65,13 @@ class Preferences:
 
 
 def compose_override(values):
+    if not isinstance(values["ipv4"], str) or not isinstance(values["ipv6"], str) or "%" in values["ipv6"]:
+        raise ValueError("Enter plain IPv4 and IPv6 addresses without a zone")
     address4 = str(ipaddress.IPv4Address(values["ipv4"]))
+    address6 = str(ipaddress.IPv6Address(values["ipv6"])) if values["ipv6"] else ""
     addresses = [address4]
-    if values["ipv6"]:
-        addresses.append(f"[{ipaddress.IPv6Address(values['ipv6'])}]")
+    if address6:
+        addresses.append(f"[{address6}]")
     ports = [values["http"], values["https"]]
     if any(type(p) is not int or not 1 <= p <= 65535 for p in ports) or ports[0] == ports[1]:
         raise ValueError("Choose two different ports from 1 to 65535")
@@ -78,6 +81,6 @@ def compose_override(values):
             lines.append(f'      - "{address}:{external}:{internal}"')
     lines += ["  portwatch:", "    environment:"]
     for key, value in zip(("BIND_IPV4", "BIND_IPV6", "PORT", "HTTPS_PORT"),
-                          (address4, values["ipv6"], *ports)):
+                          (address4, address6, *ports)):
         lines.append(f'      PORTWATCH_{key}: "{value}"')
     return "\n".join(lines) + "\n"
