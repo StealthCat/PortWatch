@@ -1,4 +1,5 @@
 """Authenticated monitoring preferences, persisted outside the source checkout."""
+import hashlib
 import ipaddress
 import json
 import os
@@ -15,6 +16,17 @@ class Preferences:
     def __init__(self, path):
         self.path = path
         self.data = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+        # Upgrade only the exact, unedited sample shipped before 1.3.
+        modified = self.data.pop("admin", None) is not None
+        cfg = self.data.get("config", {})
+        devices = cfg.get("device", [])
+        sample_hash = "ee6fdd572b085bd8f2344f9f5e1a76444c1f3f9754f2d85abc24a95ebef441d6"
+        kept = [d for d in devices if hashlib.sha256(json.dumps(d, sort_keys=True).encode()).hexdigest() != sample_hash]
+        if len(kept) != len(devices):
+            cfg["device"] = kept
+            modified = True
+        if modified:
+            atomic_write(path, json.dumps(self.data), mode=0o600)
         self.lock = threading.Lock()
         self.grabs = threading.BoundedSemaphore(2)
 
@@ -36,13 +48,12 @@ class Preferences:
                 raise Conflict("Settings changed. Reload settings before saving.")
             cfg = validate(payload.get("config"))
             updated = dict(self.data, config=cfg, revision=self.data.get("revision", 0) + 1)
-            for field in ("key", "admin"):
+            updated.pop("admin", None)
+            for field in ("key",):
                 if field in payload:
                     value = payload[field]
                     if not isinstance(value, str) or any(not 33 <= ord(ch) <= 126 for ch in value):
                         raise ValueError("Credentials must use printable characters without spaces")
-                    if field == "admin" and len(value) < 16:
-                        raise ValueError("Use at least 16 characters for the new management token")
                     updated[field] = value
             key = updated.get("key", os.getenv("UNIFI_API_KEY", ""))
             if key and current["api_base"] != cfg["api_base"] and "key" not in payload:

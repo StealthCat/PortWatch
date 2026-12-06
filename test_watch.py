@@ -98,7 +98,7 @@ class Tests(unittest.TestCase):
                                                contains="SSH-", timeout_seconds=2)), "ok")
 
     def test_incidents(self):
-        cfg = watch.config(Path(__file__).with_name("watch.toml"))
+        cfg = watch.config(Path(__file__).with_name("fixtures") / "monitor.toml")
         d = dict(cfg["device"][0], check=[{}], failure_seconds=2, recovery_seconds=2)
         with tempfile.TemporaryDirectory() as tmp:
             path = str(Path(tmp) / "db")
@@ -121,7 +121,7 @@ class Tests(unittest.TestCase):
             self.assertEqual(run(["ok"] * 3 + ["bad"] * 3), 1)
 
     def test_controller_failures(self):
-        cfg = dict(watch.config(Path(__file__).with_name("watch.toml")), dry_run=False)
+        cfg = dict(watch.config(Path(__file__).with_name("fixtures") / "monitor.toml"), dry_run=False)
         d = dict(cfg["device"][0], check=[{}], failure_seconds=2, recovery_seconds=2)
         with tempfile.TemporaryDirectory() as tmp:
             path = str(Path(tmp) / "db")
@@ -178,7 +178,7 @@ class Tests(unittest.TestCase):
             self.assertLess(time.monotonic() - started, 1 + watch.STARTUP_GRACE)
 
     def test_config_rejections(self):
-        text = Path(__file__).with_name("watch.toml").read_text()
+        text = (Path(__file__).with_name("fixtures") / "monitor.toml").read_text()
         cases = [
             ('timeout_seconds = 5\n', '', "missing timeout_seconds"),
             ('name = "mesh-repeater"', 'name = 5', "name must be text"),
@@ -222,7 +222,7 @@ class Tests(unittest.TestCase):
                     watch.main()
 
     def test_dashboard_snapshot(self):
-        cfg = watch.config(Path(__file__).with_name("watch.toml"))
+        cfg = watch.config(Path(__file__).with_name("fixtures") / "monitor.toml")
         board = dashboard.Dashboard(cfg)
         device = board.devices["mesh-repeater"]
         self.assertEqual([c["name"] for c in device["checks"]], ["HTTP /health", "TCP :22"])

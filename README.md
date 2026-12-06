@@ -1,16 +1,26 @@
 # PortWatch
 
-Open the dashboard at http://localhost:8080 on the Docker host. Select a device to see its latest probe results, failure countdown, switch and port, and recent in-memory activity. Compose binds the unauthenticated dashboard to loopback. Use an SSH port forward for remote viewing, for example `ssh -L 8080:127.0.0.1:8080 user@docker-host`.
+PortWatch requires a login. After starting the stack, create the first administrator once on the Docker host:
+
+```sh
+docker compose exec portwatch python accounts.py bob
+```
+
+Enter a password of at least 12 characters at the prompt. Sign in over HTTPS or localhost. Existing installations also need this step when upgrading from management tokens. **Settings → Users & notifications** lets administrators add and remove users, change roles and reset passwords. Viewers can monitor the dashboard. Password and role changes revoke that user's sessions. Sessions expire after 12 hours. Preserve the state volume containing your users and sessions.
+
+New deployments start with zero endpoints. **Settings → UniFi & monitoring** configures the API URL and key. The dashboard checks authenticated site listing every minute, including in dry run. An absent URL or key shows Unconfigured. Up means the controller answered with a valid site listing; PoE action permission is tested only when an actual cycle is requested.
+
+**Pushover** accepts an application token and user/group key. Enable notifications and choose a post-restart recovery deadline. PortWatch queues one failure alert per outage, one restart alert when UniFi accepts a live cycle, and one overdue alert on the first failing round after that deadline. A passing round clears the deadline. Dry-run simulations do not generate restart alerts. Pending messages survive restarts and retry with backoff.
 
 Run a Docker Compose watchdog on a host that stays powered when a monitored device's PoE port cycles. Configure one or more devices, each mapped to one physical UniFi switch port. Each device has an independent monitoring loop.
 
 ## Start in dry-run mode
 
-On a fresh clone, copy the template once with `cp -n .env.sample .env`. Git ignores your .env. Set PORTWATCH_BIND_IPV4, PORTWATCH_BIND_IPV6 and PORTWATCH_PORT in your local .env. Defaults publish the dashboard on 127.0.0.1 and ::1, port 8080. Use addresses assigned to the Docker host for LAN access. Enter IPv6 without brackets in .env and use brackets in the browser URL, for example http://[::1]:8080. The dashboard has no login. Publish to trusted interfaces only. Recreate the container after changing a binding. On a Docker host without IPv6, add the IPv4-only override to every Compose command: `docker compose -f compose.yaml -f compose.ipv4.yaml up -d`.
+On a fresh clone, copy the template once with `cp -n .env.sample .env`. Git ignores your .env. Set PORTWATCH_BIND_IPV4, PORTWATCH_BIND_IPV6 and PORTWATCH_PORT in your local .env. Defaults publish the dashboard on 127.0.0.1 and ::1, port 8080. Use addresses assigned to the Docker host for LAN access. Enter IPv6 without brackets in .env and use brackets in the browser URL, for example http://[::1]:8080. All dashboard access requires login. Publish to trusted interfaces only. Recreate the container after changing a binding. On a Docker host without IPv6, add the IPv4-only override to every Compose command: `docker compose -f compose.yaml -f compose.ipv4.yaml up -d`.
 
 Keep credentials in the shell or an ignored .env.local. With a local override, use `docker compose --env-file .env --env-file .env.local up -d --force-recreate`. The ignored .env can also hold deployment credentials. Set permissions with `chmod 600 .env`.
 
-1. Extract the archive, enter the portwatch directory and edit watch.toml. The repeater hostname, health path, IDs and port are examples. Use addresses reachable from the container.
+1. Start with the empty watch.toml or keep an existing deployment configuration. Add endpoints from Settings after signing in.
 2. Set api_base to your local Network Integration API v1 base. For UniFi OS the usual form is https://CONSOLE/proxy/network/integration/v1. In UniFi Network's Integrations section, consult the local API documentation and create an API key authorized for the port action.
 3. Find your site UUID with GET /sites under that base, then the adopted switch UUID with GET /sites/{siteId}/devices. Authenticate with the X-API-Key header. Follow pagination if needed. Use GET /sites/{siteId}/devices/{deviceId} and the switch's port map to verify the physical PoE port and attached equipment. Use the switch UUID, not the powered endpoint's UUID. One mapping per switch port.
 4. Run the commands below. Validation checks file syntax and settings and names the device and setting to correct. Dry run probes the endpoints and logs the exact port action URL upon sustained failure. It requires no controller credential and sends no controller requests.
@@ -47,13 +57,13 @@ Subsequent pulls leave .env alone. Compare .env.sample when adopting new setting
 
 Compose publishes Caddy on the configured IPv4 and IPv6 addresses. PortWatch listens inside the Compose network. PORTWATCH_PORT controls HTTP (default 8080) and PORTWATCH_HTTPS_PORT controls HTTPS (default 443). Clean installations start in HTTP mode.
 
-1. Generate a management token with `openssl rand -hex 32`, set PORTWATCH_ADMIN_TOKEN in .env, and run `docker compose up -d --build`.
-2. Open **TLS settings** in PortWatch using localhost, an SSH tunnel to localhost, or existing HTTPS. Enter the management token. It authorizes TLS configuration only. Monitoring status remains readable by anyone with dashboard access.
+1. Start the stack and sign in as an administrator.
+2. Open **TLS settings** in PortWatch using localhost, an SSH tunnel to localhost, or existing HTTPS.
 3. Enter the DNS hostname, the full HTTPS ACME directory URL, and optionally paste the PEM root certificate for a private ACME server. Enable HTTPS and save. The default directory is Let's Encrypt production. A private issuer can use its own directory, for example `https://ca.example.net/acme/acme/directory`.
 4. Point the hostname at Caddy. The CA must reach the requested hostname on TCP 80 for HTTP-01 or TCP 443 for TLS-ALPN-01. Set PORTWATCH_PORT=80 or forward 80 to the published HTTP port to use HTTP-01. With loopback-only binds, provide forwarding or change the bindings for CA reachability.
 5. Follow `docker compose logs -f caddy` for issuance and open the configured HTTPS hostname. Saving settings requests a reload. Issuance and client trust are separate: devices browsing a private-CA site must trust its issuing chain.
 
-PortWatch writes the managed Caddyfile atomically. Caddy watches it and retains certificates and ACME accounts in its data volume. Keep the named volumes across upgrades. To recover from an unusable TLS configuration, access the original HTTP endpoint using localhost (or an SSH tunnel to it), unlock TLS settings and correct or disable HTTPS. Caddy's administration endpoint stays inside its container.
+PortWatch writes the managed Caddyfile atomically. Caddy watches it and retains certificates and ACME accounts in its data volume. Keep the named volumes across upgrades. To recover from an unusable TLS configuration, access the original HTTP endpoint using localhost (or an SSH tunnel to it), open TLS settings and correct or disable HTTPS. Caddy's administration endpoint stays inside its container.
 
 ## Enable live operation
 
@@ -63,7 +73,7 @@ The controller must support the Network Integration API's Execute Port Action op
 
 ## Web settings
 
-Open **Settings** over HTTPS or localhost and unlock with the management token. **Endpoints** adds or removes monitored devices, sets the UniFi site/switch/physical PoE port and timers, and adds multiple HTTP or TCP service ports to the same device. **UniFi & monitoring** manages the controller URL, write-only API key, dry-run/live mode and management-token rotation. **TLS & ACME** opens certificate settings.
+Open **Settings** over HTTPS or localhost and sign in as an administrator. **Endpoints** adds or removes monitored devices, sets the UniFi site/switch/physical PoE port and timers, and adds multiple HTTP or TCP service ports to the same device. **UniFi & monitoring** manages the controller URL, write-only API key, dry-run/live mode . **TLS & ACME** opens certificate settings.
 
 For a port check, enter an HTTP URL (including its port) or a TCP host and port. Use **Test grab** before saving to see the actual status and response. Select response text to build the rule or enter it directly, then grab again to check the result. The test uses the draft check, including its optional TCP request, and never submits a PoE action. HTTP status is checked alongside the response rule.
 

@@ -1,6 +1,5 @@
 """Persist PortWatch TLS settings and atomically publish a Caddy configuration."""
 import hashlib
-import hmac
 import json
 import os
 import re
@@ -56,10 +55,9 @@ def atomic_write(path, text, mode=0o644):
 
 
 class Settings:
-    def __init__(self, folder, token, https_port=443):
+    def __init__(self, folder, https_port=443):
         self.folder = Path(folder)
         self.file = self.folder / "Caddyfile"
-        self.token = token.encode()
         self.lock = threading.Lock()
         self.https_port = int(https_port)
         if not 1 <= self.https_port <= 65535:
@@ -68,9 +66,6 @@ class Settings:
             self.save(self.read())  # Regenerate redirects after a port change.
         else:
             self.save(DEFAULT)
-
-    def authorized(self, header):
-        return bool(self.token) and hmac.compare_digest(header.encode(), b"Bearer " + self.token)
 
     def read(self):
         with self.file.open(encoding="utf-8") as file:

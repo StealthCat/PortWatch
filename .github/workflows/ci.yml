@@ -5,7 +5,7 @@ permissions:
 jobs:
   verify:
     env:
-      PORTWATCH_ADMIN_TOKEN: portwatch-ci-fixture
+      CI_PASS: portwatch-ci-only-password
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -26,8 +26,9 @@ jobs:
       - run: docker compose run --rm portwatch validate
       - run: |
           docker compose up -d
-          curl --retry 15 --retry-all-errors --retry-delay 1 -fsS http://127.0.0.1:8080/api/status | python -c "import json,sys; assert json.load(sys.stdin)['dry_run']"
-          curl --noproxy '*' -g -6 -fsS 'http://[::1]:8080/api/status' | python -c "import json,sys; assert json.load(sys.stdin)['dry_run']"
+          printf '%s\n' "$CI_PASS" | docker compose exec -T portwatch python accounts.py ci-admin
+          curl --retry 15 --retry-all-errors --retry-delay 1 -fsS http://127.0.0.1:8080/login > /dev/null
+          curl --noproxy '*' -g -6 -fsS 'http://[::1]:8080/login' > /dev/null
       - name: Verify settings, test grab and endpoint removal
         run: python tools/test_web_settings.py
       - name: Issue a certificate from an isolated test ACME server

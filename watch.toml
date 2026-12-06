@@ -1,25 +1,3 @@
 dry_run = true
-api_base = "https://unifi.example.net/proxy/network/integration/v1"
-
-[[device]]
-name = "mesh-repeater"
-site_id = "00000000-0000-4000-8000-000000000001"
-switch_id = "00000000-0000-4000-8000-000000000002"
-port = 7
-interval_seconds = 15
-failure_seconds = 180
-recovery_seconds = 120
-
-[[device.check]]
-type = "http"
-url = "http://repeater.example.net/health"
-status = 200
-contains = "ready"
-timeout_seconds = 5
-
-[[device.check]]
-type = "tcp"
-host = "repeater.example.net"
-port = 22
-contains = "SSH-"
-timeout_seconds = 3
+api_base = ""
+device = []

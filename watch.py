@@ -79,7 +79,8 @@ def validate(cfg):
         raise ValueError('Expected monitoring settings')
     fields(cfg, "dry_run api_base device")
     need(cfg, "dry_run", bool, "configuration")
-    url(need(cfg, "api_base", str, "configuration"), {"https"})
+    if need(cfg, "api_base", str, "configuration") or not cfg["dry_run"]:
+        url(cfg["api_base"], {"https"})
     if urlsplit(cfg["api_base"]).query:
         raise ValueError("api_base cannot contain a query")
     names, ports = set(), set()
@@ -343,6 +344,7 @@ def run_device(cfg, d, db, token, dashboard=None):
             if dashboard:
                 since = None if failed is None else time.time() - (time.monotonic() - failed)
                 dashboard.update(name, results, since, reserved, action)
+                dashboard.integrations.observe(target,name,all(r=="ok" for r in results),bool(action and action.startswith("Controller accepted PoE cycle")))
         time.sleep(d["interval_seconds"])
 
 

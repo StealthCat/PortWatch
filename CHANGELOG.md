@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.3.0
+
+1. Require user login, manage administrator and viewer accounts in Settings, and start with an empty monitor list. [PR #4](https://github.com/StealthCat/PortWatch/pull/4)
+2. Check UniFi connectivity periodically and deliver endpoint failure, accepted PoE restart and missed recovery alerts through Pushover.
+
 ## 1.2.0
 
 1. Manage endpoints, HTTP and TCP port checks, UniFi credentials, timing, operating mode and management credentials from Settings. [PR #3](https://github.com/StealthCat/PortWatch/pull/3)

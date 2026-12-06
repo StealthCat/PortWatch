@@ -63,11 +63,40 @@ class Dashboard:
 
         settings_page = (ROOT / "tls.html").read_bytes()
         settings = Settings(os.getenv("PORTWATCH_PROXY_DIR", "/managed"),
-                            prefs.secret("admin", "PORTWATCH_ADMIN_TOKEN"), os.getenv("PORTWATCH_HTTPS_PORT", "443"))
+                            os.getenv("PORTWATCH_HTTPS_PORT", "443"))
+
+        from accounts import Accounts
+        from integrations import Integrations
+        dbpath = os.getenv("STATE_DB","/state/watch.sqlite")
+        users = Accounts(dbpath)
+        dashboard.integrations = Integrations(dbpath,cfg["api_base"],prefs.secret("key","UNIFI_API_KEY"))
+        dashboard.integrations.start()
 
         class Handler(BaseHTTPRequestHandler):
             def do_GET(self):
-                if self.path == "/":
+                role = users.session(self.headers.get("Cookie",""))
+                if self.path != "/login" and not role:
+                    if self.path.startswith("/api/"):
+                        self.send_error(401)
+                    else:
+                        self.send_response(303)
+                        self.send_header("Location","/login")
+                        self.end_headers()
+                    return
+                if self.path not in ("/login","/","/api/status") and role != ("admin",):
+                    self.send_error(403)
+                    return
+                if self.path == "/login":
+                    data, content_type = (ROOT / "login.html").read_bytes(), "text/html; charset=utf-8"
+                elif self.path == "/settings/accounts":
+                    data, content_type = (ROOT / "accounts.html").read_bytes(), "text/html; charset=utf-8"
+                elif self.path == "/api/users":
+                    self.reply(users.users())
+                    return
+                elif self.path == "/api/pushover":
+                    self.reply(dashboard.integrations.settings())
+                    return
+                elif self.path == "/":
                     data, content_type = page, "text/html; charset=utf-8"
                 elif self.path == "/settings":
                     data, content_type = (ROOT / "settings.html").read_bytes(), "text/html; charset=utf-8"
@@ -83,7 +112,7 @@ class Dashboard:
                     data, content_type = json.dumps(settings.read()).encode(), "application/json"
                 elif self.path == "/api/status":
                     with dashboard.lock:
-                        data = json.dumps(dict(version=VERSION, dry_run=dashboard.dry_run,
+                        data = json.dumps(dict(admin=role==("admin",), unifi=dashboard.integrations.health, version=VERSION, dry_run=dashboard.dry_run,
                             now=time.time(), devices=list(dashboard.devices.values()))).encode()
                     content_type = "application/json"
                 else:
@@ -97,16 +126,16 @@ class Dashboard:
                 self.wfile.write(data)
 
             def authorize(self):
-                if not settings.authorized(self.headers.get("Authorization", "")):
-                    self.send_error(403, "Set PORTWATCH_ADMIN_TOKEN and enter its value to manage TLS")
+                if users.session(self.headers.get("Cookie","")) != ("admin",):
+                    self.send_error(403, "Administrator login required")
                     return False
                 return True
 
             def do_POST(self):
-                if self.path not in ("/api/tls", "/api/settings", "/api/grab", "/api/network"):
+                if self.path not in ("/api/tls", "/api/settings", "/api/grab", "/api/network", "/api/login", "/api/logout", "/api/users", "/api/pushover"):
                     self.send_error(404)
                     return
-                if not self.authorize():
+                if self.path not in ("/api/login","/api/logout") and not self.authorize():
                     return
                 if self.headers.get_content_type() != "application/json":
                     self.send_error(415)
@@ -118,6 +147,30 @@ class Dashboard:
                     payload = json.loads(self.rfile.read(size))
                     if not isinstance(payload, dict):
                         raise ValueError("Expected settings object")
+                    if self.path in ("/api/login","/api/logout"):
+                        cookie = ""
+                        ttl = 0
+                        if self.path == "/api/login":
+                            cookie = users.login(payload.get("name"),payload.get("password"))
+                            if not cookie:
+                                self.send_error(401,"Incorrect login or temporarily rate limited")
+                                return
+                            ttl = 43200
+                        else:
+                            users.session(self.headers.get("Cookie",""),logout=True)
+                        self.send_response(204)
+                        secure = "; Secure" if self.headers.get("X-Forwarded-Proto")=="https" else ""
+                        self.send_header("Set-Cookie",f"pw_session={cookie}; Path=/; HttpOnly; SameSite=Strict; Max-Age={ttl}{secure}")
+                        self.end_headers()
+                        return
+                    if self.path == "/api/users":
+                        users.change(payload)
+                        self.reply(users.users())
+                        return
+                    if self.path == "/api/pushover":
+                        dashboard.integrations.save(payload)
+                        self.reply(dashboard.integrations.settings())
+                        return
                     if self.path == "/api/grab":
                         validate_check(payload)
                         if not prefs.grabs.acquire(blocking=False):
