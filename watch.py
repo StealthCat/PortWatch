@@ -133,10 +133,12 @@ def validate(cfg):
     devices = [] if cfg.get("device") == [] else tables(cfg, "device", "configuration", "device")
     for number, d in enumerate(devices, 1):
         where = f"device {number}"
-        fields(d, "name host site_id switch_id port interval_seconds failure_seconds recovery_seconds check")
+        fields(d, "name enabled host site_id switch_id port interval_seconds failure_seconds recovery_seconds check")
         if not need(d, "name", str, where).strip():
             raise ValueError(f"{where}: name cannot be blank")
         where = f"device {d['name']!r}"
+        if "enabled" in d:
+            need(d, "enabled", bool, where)
         if "host" in d:
             d["host"] = endpoint_host(need(d, "host", str, where), where)
         for key in ("site_id", "switch_id"):
@@ -753,14 +755,16 @@ def main():
     with closing(sqlite3.connect(dbpath)) as db:
         db.execute("CREATE TABLE IF NOT EXISTS incidents(target TEXT, mode TEXT, PRIMARY KEY(target, mode))")
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
-    LOG.info("Starting %d device(s), dry_run=%s", len(cfg["device"]), cfg["dry_run"])
-    pool = concurrent.futures.ThreadPoolExecutor(max_workers=max(1, len(cfg["device"])))
+    active = [d for d in cfg["device"] if d.get("enabled", True)]
+    LOG.info("Monitoring %d of %d device(s), dry_run=%s", len(active), len(cfg["device"]), cfg["dry_run"])
     resume = load_resume(Path(dbpath).with_name("resume.json"))
     dashboard = Dashboard(cfg, resume)
     dashboard.serve(prefs, cfg)
-    if not cfg["device"]:
+    if not active:
         threading.Event().wait()
-    jobs = [pool.submit(monitor, cfg, d, dbpath, token, dashboard, resume.get(fingerprint(d))) for d in cfg["device"]]
+        return
+    pool = concurrent.futures.ThreadPoolExecutor(max_workers=len(active))
+    jobs = [pool.submit(monitor, cfg, d, dbpath, token, dashboard, resume.get(fingerprint(d))) for d in active]
     done, _ = concurrent.futures.wait(jobs, return_when=concurrent.futures.FIRST_COMPLETED)
     try:
         next(iter(done)).result()

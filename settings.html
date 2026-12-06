@@ -207,7 +207,7 @@ function drawMenu(){
  const menu=$("endpointMenu");menu.replaceChildren();
  state.config.device.forEach((d,i)=>{
   const item=node("button"),where=mappingSummary(d);item.type="button";item.setAttribute("aria-current",i===selected);
-  const meta=node("small",(where||"Needs a switch port")+" · "+d.check.length+(d.check.length===1?" check":" checks"));
+  const meta=node("small",(d.enabled===false?"Disabled · ":"")+(where||"Needs a switch port")+" · "+d.check.length+(d.check.length===1?" check":" checks"));
   if(!where)meta.className="todo";
   item.append(node("strong",d.name||"Unnamed endpoint"),meta);
   item.onclick=()=>{selected=i;draw()};menu.append(item)});
@@ -219,6 +219,9 @@ function draw(){
  if(!devices.length){const empty=node("p","No endpoints yet. Add one to monitor a device and the PoE port that powers it.");empty.className="empty-note";list.append(empty);return}
  const d=devices[selected],g=node("div");g.className="grid";list.append(g);
  field(g,d,"name","Endpoint name");field(g,d,"host","Host",{placeholder:"camera.lan or 192.168.1.20"});
+ const enabledLabel=node("label"),enabled=node("input");enabled.type="checkbox";enabled.checked=d.enabled!==false;
+ enabled.onchange=()=>{d.enabled=enabled.checked;changed();drawMenu()};
+ enabledLabel.append(enabled,"Enable monitoring");g.append(enabledLabel);
  const mapping=node("div");mapping.className="grid wide";g.append(mapping);mapping.render=()=>drawMapping(mapping,d);mapping.render();
  const timing=node("details"),summary=node("summary"),tg=node("div");timing.className="timing";tg.className="grid";timing.append(summary,tg);list.append(timing);
  const describe=()=>{summary.textContent="Timing · poll every "+d.interval_seconds+"s · cycle after "+d.failure_seconds+"s down · rearm after "+d.recovery_seconds+"s healthy"};

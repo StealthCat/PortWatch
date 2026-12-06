@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.6.5
+
+1. Enable or disable monitoring for individual endpoints in Settings and see their disabled state on the dashboard. [PR #17](https://github.com/StealthCat/PortWatch/pull/17)
+
 ## 1.6.4
 
 1. Show the resolved HTTP or HTTPS scheme in dashboard health check names and new activity entries. [PR #16](https://github.com/StealthCat/PortWatch/pull/16)
