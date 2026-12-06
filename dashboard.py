@@ -38,7 +38,7 @@ class Dashboard:
                     rule = c["match"]
                     expected += " + " + rule["mode"] + ": " + " | ".join(rule["patterns"])
                 checks.append(dict(name=name, expected=expected, result="Pending"))
-            self.devices[device["name"]] = dict(name=device["name"], switch=device["switch_id"],
+            self.devices[device["name"]] = dict(name=device["name"], site=device["site_id"], switch=device["switch_id"],
                 port=device["port"], threshold=device["failure_seconds"], since=None, reserved=False,
                 status="Pending", checks=checks, events=[])
 
@@ -110,6 +110,11 @@ class Dashboard:
                     data, content_type = page, "text/html; charset=utf-8"
                 elif self.path == "/settings":
                     data, content_type = (ROOT / "settings.html").read_bytes(), "text/html; charset=utf-8"
+                elif self.path == "/api/inventory":
+                    if not self.authorize():
+                        return
+                    self.reply(dashboard.integrations.inventory.snapshot)
+                    return
                 elif self.path == "/api/settings":
                     if not self.authorize():
                         return
@@ -123,7 +128,7 @@ class Dashboard:
                 elif self.path == "/api/status":
                     with dashboard.lock:
                         data = json.dumps(dict(admin=role==("admin",), unifi=dashboard.integrations.health, version=VERSION, dry_run=dashboard.dry_run,
-                            now=time.time(), devices=list(dashboard.devices.values()))).encode()
+                            now=time.time(), devices=[dict(d,location=dashboard.integrations.inventory.locations.get((d["site"],d["switch"],d["port"]))) for d in dashboard.devices.values()])).encode()
                     content_type = "application/json"
                 else:
                     self.send_error(404)

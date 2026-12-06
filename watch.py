@@ -122,12 +122,14 @@ def validate_check(c, at="check"):
         if not 100 <= need(c, "status", int, at) <= 599:
             raise ValueError("invalid HTTP status")
     elif kind == "tcp":
-        fields(c, "type timeout_seconds host port send contains match")
+        fields(c, "type timeout_seconds host port send wire contains match")
         positive(need(c, "port", int, at), "TCP port", 65535)
         if not need(c, "host", str, at).strip():
             raise ValueError("missing TCP host")
     else:
         raise ValueError("unknown check type")
+    if "wire" in c and (c["wire"] != "rdp-negotiate" or "send" in c):
+        raise ValueError("Invalid binary preset or conflicting text request")
     for key in ("send", "contains"):
         if key in c and (not isinstance(c[key], str) or not c[key]):
             raise ValueError(f"{key} must be nonempty text")
@@ -157,6 +159,13 @@ def matches(check, text):
         return re.search(rule["patterns"][0], text) is not None
     hits = (s in text for s in rule["patterns"])
     return all(hits) if rule["mode"] == "all" else any(hits)
+
+
+def send_request(conn,c):
+    if c.get("wire") == "rdp-negotiate":
+        conn.sendall(bytes.fromhex("030000130ee000000000000100080003000000"))
+    elif "send" in c:
+        conn.sendall(c["send"].encode())
 
 
 def capture(c, early=False):
@@ -190,8 +199,7 @@ def capture(c, early=False):
                 raw.extend(chunk)
     else:
         with socket.create_connection((c["host"], c["port"]), c["timeout_seconds"]) as conn:
-            if "send" in c:
-                conn.sendall(c["send"].encode())
+            send_request(conn, c)
             if not wanted:
                 conn.settimeout(min(0.25, c["timeout_seconds"]))
             while len(raw) < LIMIT and not satisfied():
@@ -232,8 +240,7 @@ def probe(c):
             data = response.read(LIMIT)
     else:
         with socket.create_connection((c["host"], c["port"]), timeout) as conn:
-            if "send" in c:
-                conn.sendall(c["send"].encode())
+            send_request(conn, c)
             data = bytearray()
             while needle and len(data) < LIMIT:
                 chunk = conn.recv(min(8192, LIMIT - len(data)))
