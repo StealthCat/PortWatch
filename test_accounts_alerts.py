@@ -9,6 +9,20 @@ from integrations import Integrations
 
 
 class Features(unittest.TestCase):
+    def test_sample_migration(self):
+        import tomllib
+        from management import Preferences
+        fixture = Path(__file__).parent / "fixtures" / "monitor.toml"
+        cfg = tomllib.loads(fixture.read_text())
+        cfg["device"].append(dict(cfg["device"][0],name="Custom"))
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)/"preferences.json"
+            path.write_text(json.dumps(dict(config=cfg,admin="obsolete")))
+            data = Preferences(path).data
+            self.assertNotIn("admin", data)
+            self.assertEqual([d["name"] for d in data["config"]["device"]], ["Custom"])
+            self.assertEqual(json.loads(path.read_text()),data)
+
     def test_accounts(self):
         with tempfile.TemporaryDirectory() as tmp:
             users=Accounts(Path(tmp)/"state")

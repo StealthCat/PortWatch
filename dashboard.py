@@ -63,7 +63,7 @@ class Dashboard:
 
         settings_page = (ROOT / "tls.html").read_bytes()
         settings = Settings(os.getenv("PORTWATCH_PROXY_DIR", "/managed"),
-                            "", os.getenv("PORTWATCH_HTTPS_PORT", "443"))
+                            os.getenv("PORTWATCH_HTTPS_PORT", "443"))
 
         from accounts import Accounts
         from integrations import Integrations

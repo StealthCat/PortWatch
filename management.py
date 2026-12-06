@@ -1,4 +1,5 @@
 """Authenticated monitoring preferences, persisted outside the source checkout."""
+import hashlib
 import ipaddress
 import json
 import os
@@ -15,6 +16,17 @@ class Preferences:
     def __init__(self, path):
         self.path = path
         self.data = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+        # Upgrade only the exact, unedited sample shipped before 1.3.
+        modified = self.data.pop("admin", None) is not None
+        cfg = self.data.get("config", {})
+        devices = cfg.get("device", [])
+        sample_hash = "ee6fdd572b085bd8f2344f9f5e1a76444c1f3f9754f2d85abc24a95ebef441d6"
+        kept = [d for d in devices if hashlib.sha256(json.dumps(d, sort_keys=True).encode()).hexdigest() != sample_hash]
+        if len(kept) != len(devices):
+            cfg["device"] = kept
+            modified = True
+        if modified:
+            atomic_write(path, json.dumps(self.data), mode=0o600)
         self.lock = threading.Lock()
         self.grabs = threading.BoundedSemaphore(2)
 
