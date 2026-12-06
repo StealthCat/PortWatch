@@ -1,6 +1,7 @@
 """Exercise the actual pages on a non-localhost HTTP origin and capture both layouts."""
 import os
 import shutil
+import ssl
 from pathlib import Path
 from playwright.sync_api import sync_playwright
 
@@ -31,6 +32,10 @@ with sync_playwright() as pw:
     page.get_by_label("Controller IP or hostname").fill("127.0.0.1:1")
     page.get_by_label("API key action").select_option("Replace")
     replacement.fill("isolated-ci-key")
+    pem = ssl.DER_cert_to_PEM_cert(ssl.create_default_context().get_ca_certs(binary_form=True)[0])
+    page.get_by_label("Controller certificate trust").select_option("upload")
+    page.get_by_label("Controller CA certificate (PEM)").set_input_files(
+        dict(name="ci-ca.pem", mimeType="application/x-pem-file", buffer=pem.encode()))
     page.get_by_role("button", name="Save controller settings").click()
     page.get_by_text("Controller settings saved.", exact=False).wait_for()
     assert not replacement.is_visible()
@@ -41,6 +46,11 @@ with sync_playwright() as pw:
     # Wait for the service to finish its post-save restart before the next write.
     page.get_by_role("button", name="UniFi & monitoring").click()
     page.locator("#health").filter(has_text="Connection refused").wait_for()
+    assert page.request.get(root+"/api/settings").json()["controller_ca_source"] == "upload"
+    current_tls = page.request.get(root+"/api/tls").json()
+    tls_update = {k: current_tls[k] for k in ("enabled", "hostname", "directory", "mode")}
+    assert page.request.post(root+"/api/tls", data=dict(tls_update, root=pem)).ok
+    page.get_by_label("Controller certificate trust").select_option("acme")
     page.get_by_label("Controller IP or hostname").fill("localhost:1")
     page.get_by_role("button", name="Save controller settings").click()
     page.get_by_text("Controller settings saved.", exact=False).wait_for()
@@ -48,6 +58,7 @@ with sync_playwright() as pw:
     page.get_by_role("button", name="Test connection").click()
     page.wait_for_function("!document.getElementById('testController').disabled")
     persisted = page.request.get(root+"/api/settings").json()
+    assert persisted["controller_ca_source"] == "acme"
     assert persisted["has_key"] and persisted["config"]["device"] == []
     assert persisted["config"]["api_base"] == "https://localhost:1"
     page.get_by_role("button", name="Endpoints", exact=True).click()

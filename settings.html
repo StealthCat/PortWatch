@@ -4,6 +4,8 @@
 <label>Operating mode<select id="dry"><option value="true">Dry run</option><option value="false">Live PoE cycling</option></select></label>
 <label>API key action<select id="keyMode"><option>Keep existing</option><option>Replace</option><option>Clear</option></select></label>
 <label id="keyRow" hidden>Replacement API key<input id="key" type="password" autocomplete="new-password"></label>
+<label class="wide">Controller certificate trust<select id="caSource"><option value="system">System trust store</option><option value="acme">Use saved ACME root CA</option><option value="upload">Upload a CA certificate</option></select><small id="caHint"></small></label>
+<label id="caRow" class="wide" hidden>Controller CA certificate (PEM)<input id="caFile" type="file" accept=".pem,.crt,.cer"><small id="caFileHint"></small></label>
 </div><h3>Saved controller connection</h3><p id="health" role="status">Checking controller status…</p><button id="testController">Test connection</button><small id="testHint"></small></section>
 <section id="network" hidden><h2>Docker host bindings</h2><div class="grid" id="net"></div><p>Download the configured override to the deployment directory, then run <code>docker compose up -d</code> to recreate the published ports. Leave IPv6 blank for IPv4 only.</p><button id="export">Download compose.override.yaml</button></section>
 <div class="row" id="actions"><button class="primary" id="save">Save endpoints</button><small id="dirty"></small></div></main>
@@ -155,6 +157,13 @@ function openSection(){
 }
 for(const n of document.querySelectorAll("[data-tab]"))n.onclick=()=>{location.hash=n.dataset.tab};
 window.addEventListener("hashchange",()=>{if(state)openSection()});
+function showCA(){
+ const source=$("caSource").value;
+ $("caRow").hidden=source!=="upload";
+ if(source!=="upload")$("caFile").value="";
+ $("caHint").textContent=source==="acme"?(state.has_acme_root?"Uses the current root CA from Certificates, including future replacements.":"Save your ACME root CA under Certificates first."):"Applies only to connections to the UniFi controller.";
+ $("caFileHint").textContent=state.controller_ca_source==="upload"?"A CA is saved. Choose a file to replace it.":"Choose a PEM certificate or CA bundle up to 250 KB.";
+}
 function keyMode(){
  const replace=$("keyMode").value==="Replace";
  $("keyRow").hidden=!replace;$("key").disabled=!replace;
@@ -162,11 +171,12 @@ function keyMode(){
 }
 const loadSettings=guarded(async()=>{state=await request("/api/settings");$("base").value=state.config.api_base.replace(/^https:\/\/([^/]+)\/?$/,"$1");$("dry").value=String(state.config.dry_run);
  $("main").hidden=false;$("net").replaceChildren();for(const [key,label] of [["ipv4","IPv4 address"],["ipv6","IPv6 address"],["http","HTTP port"],["https","HTTPS port"]])field($("net"),state.network,key,label,{number:["http","https"].includes(key),local:true});
- keyMode();draw();openSection()});
+ $("caSource").value=state.controller_ca_source;showCA();keyMode();draw();openSection()});
 inventoryPoll();loadSettings();
 $("add").onclick=addEndpoint;
 $("controller").oninput=()=>changed("controller");
 $("keyMode").onchange=keyMode;
+$("caSource").onchange=showCA;
 $("testController").onclick=guarded(async()=>{
  testingSince=inventory.health?.checked??null;syncActions();
  try{const previous=await request("/api/controller/test",{});testingSince=previous.checked;syncActions()}
@@ -190,10 +200,21 @@ $("save").onclick=guarded(async()=>{
  if(controller && $("keyMode").value==="Clear")payload.key="";
  $("main").inert=true;
  try{
+   if(controller){
+     const source=$("caSource").value;
+     payload.controller_ca={source};
+     if(source==="upload"){
+       const file=$("caFile").files[0];
+       if(file && file.size>250000)throw Error("Choose a PEM file up to 250 KB.");
+       if(file)payload.controller_ca.pem=await file.text();
+       else if(state.controller_ca_source!=="upload")throw Error("Choose a controller CA certificate.");
+     }
+   }
    const result=await request("/api/settings",payload);
    state.revision=result.revision;
    if(controller){
      Object.assign(state.config,config);
+     state.controller_ca_source=payload.controller_ca.source;$("caFile").value="";showCA();
      if("key" in payload)state.has_key=Boolean(payload.key);
      $("keyMode").value="Keep existing";keyMode();
      testingSince=undefined;$("health").textContent="Checking saved controller settings…";

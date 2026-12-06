@@ -5,7 +5,7 @@ import json
 import os
 import threading
 
-from tls_settings import atomic_write
+from tls_settings import atomic_write, validate_ca_pem
 
 
 class Conflict(ValueError):
@@ -33,15 +33,22 @@ class Preferences:
     def secret(self, name, env):
         return self.data.get(name, os.getenv(env, ""))
 
+    def controller_ca_reader(self, read_tls):
+        trust = self.data.get("controller_ca", {})
+        if trust.get("source") == "acme":
+            return lambda: read_tls()["root"]
+        return lambda: trust.get("pem", "")
+
     def public(self, cfg):
         return dict(config=cfg, revision=self.data.get("revision", 0),
+                    controller_ca_source=self.data.get("controller_ca", {}).get("source", "system"),
                     has_key=bool(self.secret("key", "UNIFI_API_KEY")),
                     network=dict(ipv4=os.getenv("PORTWATCH_BIND_IPV4", "127.0.0.1"),
                                  ipv6=os.getenv("PORTWATCH_BIND_IPV6", "::1"),
                                  http=int(os.getenv("PORTWATCH_PORT", "8080")),
                                  https=int(os.getenv("PORTWATCH_HTTPS_PORT", "443"))))
 
-    def save(self, payload, current):
+    def save(self, payload, current, acme_root=""):
         from watch import validate
         with self.lock:
             if payload.get("revision") != self.data.get("revision", 0):
@@ -59,6 +66,24 @@ class Preferences:
                 cfg = validate({**self.data.get("config", current), **changes})
             updated = dict(self.data, config=cfg, revision=self.data.get("revision", 0) + 1)
             updated.pop("admin", None)
+            if "controller_ca" in payload:
+                trust = payload["controller_ca"]
+                if section != "controller" or not isinstance(trust, dict):
+                    raise ValueError("Change the CA in controller settings")
+                source = trust.get("source")
+                if source not in ("system", "acme", "upload") or set(trust) - {"source", "pem"}:
+                    raise ValueError("Unknown controller CA setting")
+                if source != "upload" and "pem" in trust:
+                    raise ValueError("Choose Upload PEM to provide a certificate")
+                if source == "acme" and not acme_root:
+                    raise ValueError("Save an ACME root CA under Certificates first")
+                stored = {"source": source}
+                if source == "upload":
+                    pem = trust.get("pem", self.data.get("controller_ca", {}).get("pem", ""))
+                    if not isinstance(pem, str) or not pem.strip() or len(pem) > 250000:
+                        raise ValueError("Choose a CA certificate PEM up to 250 KB")
+                    stored["pem"] = validate_ca_pem(pem)
+                updated["controller_ca"] = stored
             for field in ("key",):
                 if field in payload:
                     value = payload[field]
