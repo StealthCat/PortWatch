@@ -133,6 +133,14 @@ PortWatch reserves one attempt per outage in SQLite before contacting UniFi. Con
 
 ## Development
 
-Python 3.11+ with the standard library. Run `python -m unittest -v` from this directory. The tests exercise local HTTP and TCP fixtures, the controller request, controller failures, configuration validation and incident behavior without touching hardware.
+Python 3.11+ with the standard library. Run `python -m unittest -v` from the repository root. The tests exercise local HTTP and TCP fixtures, the controller request, controller failures, configuration validation and incident behavior without touching hardware.
+
+The repository is laid out so the image build copies one directory:
+
+- `app/` holds the service modules and, under `app/static/`, the console pages and stylesheet. The Dockerfile copies it with `VERSION` to `/app`; nothing else enters the image.
+- `tests/` holds the unit tests and their fixtures. `tools/` holds the version check and the CI scripts that drive a running Compose stack.
+- `Dockerfile`, `compose.yaml`, `compose.ipv4.yaml`, `.env.sample` and `watch.toml` stay at the root, where `docker compose` expects them.
+
+The image reports its own health by requesting the sign-in page; `docker compose ps` shows the result.
 
 [UniFi Network API reference](https://developer.ui.com/network/v10.0.162)

@@ -14,7 +14,9 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parent
-VERSION = (ROOT / "VERSION").read_text().strip()
+STATIC = ROOT / "static"
+# The image copies VERSION beside the modules; in a checkout it sits one level up.
+VERSION = next(p for p in (ROOT / "VERSION", ROOT.parent / "VERSION") if p.is_file()).read_text().strip()
 
 
 class Dashboard:
@@ -100,9 +102,9 @@ class Dashboard:
     def serve(self, prefs, cfg, address=("0.0.0.0", 8080)):
         from watch import endpoint_host, resolve_check, save_resume, validate_check, sample, with_check_ca
         dashboard = self
-        page = (ROOT / "dashboard.html").read_bytes()
+        page = (STATIC / "dashboard.html").read_bytes()
 
-        settings_page = (ROOT / "tls.html").read_bytes()
+        settings_page = (STATIC / "tls.html").read_bytes()
         settings = Settings(os.getenv("PORTWATCH_PROXY_DIR", "/managed"),
                             os.getenv("PORTWATCH_HTTPS_PORT", "443"))
 
@@ -120,7 +122,7 @@ class Dashboard:
         class Handler(BaseHTTPRequestHandler):
             def do_GET(self):
                 if self.path == "/console.css":
-                    css = (ROOT/"console.css").read_bytes()
+                    css = (STATIC / "console.css").read_bytes()
                     self.send_response(200)
                     self.send_header("Content-Type","text/css")
                     self.send_header("Content-Length",str(len(css)))
@@ -140,9 +142,9 @@ class Dashboard:
                     self.send_error(403)
                     return
                 if self.path == "/login":
-                    data, content_type = (ROOT / "login.html").read_bytes(), "text/html; charset=utf-8"
+                    data, content_type = (STATIC / "login.html").read_bytes(), "text/html; charset=utf-8"
                 elif self.path == "/settings/accounts":
-                    data, content_type = (ROOT / "accounts.html").read_bytes(), "text/html; charset=utf-8"
+                    data, content_type = (STATIC / "accounts.html").read_bytes(), "text/html; charset=utf-8"
                 elif self.path == "/api/users":
                     self.reply(users.users())
                     return
@@ -152,7 +154,7 @@ class Dashboard:
                 elif self.path == "/":
                     data, content_type = page, "text/html; charset=utf-8"
                 elif self.path == "/settings":
-                    data, content_type = (ROOT / "settings.html").read_bytes(), "text/html; charset=utf-8"
+                    data, content_type = (STATIC / "settings.html").read_bytes(), "text/html; charset=utf-8"
                 elif self.path == "/api/inventory":
                     if not self.authorize():
                         return

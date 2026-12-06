@@ -1,22 +1,6 @@
+# The image needs only the application and its version; everything else stays out of the build context.
 *
-!watch.py
-!database_checks.py
-!Dockerfile
-!dashboard.py
-!dashboard.html
+!app/
 !VERSION
-
-!tls_settings.py
-!tls.html
-
-!settings.html
-!management.py
-
-!accounts.html
-!login.html
-!accounts.py
-!integrations.py
-
-!console.css
-
-!inventory.py
+**/__pycache__/
+**/*.py[cod]
