@@ -644,6 +644,7 @@ def monitor(cfg, d, dbpath, token, dashboard=None, resume=None):
 
 def run_device(cfg, d, db, token, dashboard=None, resume=None):
     name = d["name"]
+    resets_enabled = d.get("enabled", True)
     checks = [resolve_check(c, d.get("host")) for c in d["check"]]
     routes = controller_routes(cfg["api_base"])
     suffix = (f"/sites/{d['site_id']}/devices/"
@@ -686,13 +687,14 @@ def run_device(cfg, d, db, token, dashboard=None, resume=None):
             else:
                 healthy = None
                 failed = now if failed is None else failed
+            if resets_enabled and failed is not None and now - failed >= d["failure_seconds"]:
                 if not (resolved or cfg["dry_run"]):
                     # No request can be sent until the heartbeat finds the controller's API route.
-                    if now - failed >= d["failure_seconds"] and not waiting:
+                    if not waiting:
                         waiting = True
                         action = "PoE cycle waiting for controller discovery"
                         LOG.warning("%s cycle is waiting: the controller API route has not been discovered", name)
-                elif now - failed >= d["failure_seconds"] and reserve(db, target, mode):
+                elif reserve(db, target, mode):
                     reserved = True
                     if cfg["dry_run"]:
                         action = "Dry run recorded a proposed PoE cycle"
@@ -755,16 +757,16 @@ def main():
     with closing(sqlite3.connect(dbpath)) as db:
         db.execute("CREATE TABLE IF NOT EXISTS incidents(target TEXT, mode TEXT, PRIMARY KEY(target, mode))")
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
-    active = [d for d in cfg["device"] if d.get("enabled", True)]
-    LOG.info("Monitoring %d of %d device(s), dry_run=%s", len(active), len(cfg["device"]), cfg["dry_run"])
+    devices = cfg["device"]
+    LOG.info("Monitoring %d device(s), dry_run=%s", len(devices), cfg["dry_run"])
     resume = load_resume(Path(dbpath).with_name("resume.json"))
     dashboard = Dashboard(cfg, resume)
     dashboard.serve(prefs, cfg)
-    if not active:
+    if not devices:
         threading.Event().wait()
         return
-    pool = concurrent.futures.ThreadPoolExecutor(max_workers=len(active))
-    jobs = [pool.submit(monitor, cfg, d, dbpath, token, dashboard, resume.get(fingerprint(d))) for d in active]
+    pool = concurrent.futures.ThreadPoolExecutor(max_workers=len(devices))
+    jobs = [pool.submit(monitor, cfg, d, dbpath, token, dashboard, resume.get(fingerprint(d))) for d in devices]
     done, _ = concurrent.futures.wait(jobs, return_when=concurrent.futures.FIRST_COMPLETED)
     try:
         next(iter(done)).result()

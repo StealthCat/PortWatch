@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.6.6
+
+1. Keep endpoint probes, live results, and failure notifications running when automatic PoE resets are disabled. [PR #18](https://github.com/StealthCat/PortWatch/pull/18)
+
 ## 1.6.5
 
 1. Enable or disable monitoring for individual endpoints in Settings and see their disabled state on the dashboard. [PR #17](https://github.com/StealthCat/PortWatch/pull/17)

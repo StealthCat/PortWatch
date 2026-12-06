@@ -6,13 +6,13 @@ function node(tag,text,cls){const n=document.createElement(tag);n.textContent=te
 function resultPill(state,label){
  const pill=node("span","","check-pill");
  pill.dataset.state=state;
- const icon=node("span",{passed:"✓",failed:"×",pending:"…",disabled:"–"}[state],"check-icon");
+ const icon=node("span",{passed:"✓",failed:"×",pending:"…"}[state],"check-icon");
  icon.setAttribute("aria-hidden","true");
  pill.append(icon,node("span",label,"check-label"));
  return pill;
 }
 function checkPill(check, compact){
- const status=check.result==="Disabled"?"Disabled":!check.result||check.result==="Pending"?"Pending":check.result==="ok"?"Passed":"Failed";
+ const status=!check.result||check.result==="Pending"?"Pending":check.result==="ok"?"Passed":"Failed";
  const pill=resultPill(status.toLowerCase(),compact?(check.label||check.name):status);
  if(compact)pill.append(node("span"," · "+status,"sr-only"));
  pill.title=[check.name,status,...(status==="Failed"?[check.result]:[])].join(" · ");
@@ -21,8 +21,8 @@ function checkPill(check, compact){
 function renderEndpoint(button,device){
  if(button.rendered===device.status)return;
  button.rendered=device.status;
- const state={Healthy:"passed",Failing:"failed",Disabled:"disabled"}[device.status]||"pending";
- const label={passed:"Pass",failed:"Fail",pending:"Pending",disabled:"Disabled"}[state];
+ const state={Healthy:"passed",Failing:"failed"}[device.status]||"pending";
+ const label={passed:"Pass",failed:"Fail",pending:"Pending"}[state];
  button.replaceChildren(node("span",device.name),resultPill(state,label));
 }
 let selected,snapshot;
@@ -57,16 +57,17 @@ function paint(){
  el("summaryChecks").replaceChildren(...d.checks.map(c=>checkPill(c,true)));
  el("target").textContent=d.location||("Switch "+d.switch+" / Port "+d.port);
  const elapsed=d.since===null?0:Math.max(0,snapshot.now-d.since);
- const pending=d.status==="Failing"&&!d.reserved;
- const disabled=d.status==="Disabled";
- el("ring").style.setProperty("--arc",(pending?Math.min(100,elapsed/d.threshold*100):disabled||d.status==="Pending"?0:100)+"%");
- el("value").textContent=pending?Math.max(0,Math.ceil(d.threshold-elapsed))+"s":d.reserved?"Held":d.status==="Healthy"?"OK":"—";
- el("legend").textContent=disabled?"disabled":pending?"until threshold":d.reserved?"cycle reserved":"monitor";
- el("windowSize").textContent="Failure window · "+d.threshold+"s";
+ const monitorOnly=d.resets_enabled===false;
+ const held=!monitorOnly&&d.reserved;
+ const pending=!monitorOnly&&d.status==="Failing"&&!held;
+ el("ring").style.setProperty("--arc",(pending?Math.min(100,elapsed/d.threshold*100):d.status==="Pending"?0:100)+"%");
+ el("value").textContent=pending?Math.max(0,Math.ceil(d.threshold-elapsed))+"s":held?"Held":d.status==="Healthy"?"OK":d.status==="Failing"?"Fail":"-";
+ el("legend").textContent=monitorOnly?"monitor only":pending?"until threshold":held?"cycle reserved":"monitor";
+ el("windowSize").textContent=monitorOnly?"Automatic PoE resets off":"Failure window · "+d.threshold+"s";
  el("checks").replaceChildren(...d.checks.map(c=>{
   const row=node("tr",""),latest=node("td","","check-latest");
   latest.append(checkPill(c,false));
-  if(!disabled&&c.result&&c.result!=="ok"&&c.result!=="Pending")latest.append(node("small",c.result,"check-reason"));
+  if(c.result&&c.result!=="ok"&&c.result!=="Pending")latest.append(node("small",c.result,"check-reason"));
   row.append(node("td",c.name,"check-name"),node("td",c.expected,"check-expected"),latest);
   return row;
  }));
