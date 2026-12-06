@@ -26,6 +26,10 @@ with sync_playwright() as pw:
     # An incomplete endpoint must survive saving the controller and must never reach storage.
     page.get_by_role("link", name="Add an endpoint").click()
     page.get_by_label("Endpoint name").fill("Unfinished camera")
+    enabled = page.get_by_role("checkbox", name="Enable monitoring")
+    assert enabled.is_checked()
+    enabled.uncheck()
+    assert "Disabled" in page.locator("#endpointMenu").inner_text()
     page.get_by_role("button", name="UniFi & monitoring").click()
     replacement = page.get_by_label("Replacement API key")
     assert not replacement.is_visible()
@@ -41,6 +45,8 @@ with sync_playwright() as pw:
     assert not replacement.is_visible()
     page.get_by_role("button", name="Endpoints", exact=True).click()
     assert page.get_by_label("Endpoint name").input_value() == "Unfinished camera"
+    assert not enabled.is_checked()
+    enabled.check()
     page.get_by_role("button", name="Save endpoints").click()
     page.get_by_text("Choose a site for Unfinished camera", exact=False).wait_for()
     # Wait for the service to finish its post-save restart before the next write.
@@ -132,7 +138,8 @@ with sync_playwright() as pw:
                   threshold=180,since=100,reserved=False,events=[])
     fixture = dict(admin=False,version="test",dry_run=True,now=101,unifi=dict(state="Up",checked=101),
                    devices=[device,dict(device,name="Spare",status="Healthy",checks=checks[:1]),
-                        dict(device,name="Starting",status="Pending",checks=checks[2:])])
+                        dict(device,name="Starting",status="Pending",checks=checks[2:]),
+                        dict(device,name="Maintenance",status="Disabled",checks=[dict(checks[0],result="Disabled")])])
     page.route("**/api/status", lambda route: route.fulfill(json=fixture))
     for width in (1440,390):
         page.set_viewport_size(dict(width=width,height=900))
@@ -143,12 +150,15 @@ with sync_playwright() as pw:
         assert pills.count()==3
         assert pills.evaluate_all("els => els.map(e => e.dataset.state)") == ["passed","failed","pending"]
         menu = page.get_by_role("navigation",name="Endpoints")
-        assert menu.locator("button .check-label").all_text_contents()==["Fail","Pass","Pending"]
+        assert menu.locator("button .check-label").all_text_contents()==["Fail","Pass","Pending","Disabled"]
         assert pills.locator(".check-label").all_text_contents()==["TCP 22","DNS A","HTTPS 443"]
         assert endpoint.get_attribute("aria-pressed")=="true"
         assert page.locator("#checks").get_by_text("timeout").is_visible()
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
         page.screenshot(path=str(out/f"endpoint-checks-{width}.png"),full_page=True)
+        menu.get_by_role("button",name="Maintenance",exact=False).click()
+        assert page.locator("#checks .check-label").inner_text()=="Disabled"
+        assert page.locator("#checks .check-reason").count()==0
         page.get_by_role("button", name="Spare", exact=False).click()
         assert pills.locator(".check-label").all_text_contents()==["TCP 22"]
         assert page.locator("#checks .check-pill").count()==1
