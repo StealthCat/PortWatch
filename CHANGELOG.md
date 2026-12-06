@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.6.2
+
+1. Add HTTPS GET and HEAD presets, header matching, and per-check certificate verification using system trust, a saved private CA, or an explicit override. Show TLS errors in scheduled results and Test grab. [PR #14](https://github.com/StealthCat/PortWatch/pull/14)
+
 ## 1.6.1
 
 1. Show individual check results on dashboard endpoint buttons, make the detailed results readable on phones, and date older activity entries. [PR #13](https://github.com/StealthCat/PortWatch/pull/13)

@@ -36,16 +36,16 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 @lru_cache(maxsize=2)
-def controller_context(pem):
+def trusted_context(pem):
     context = ssl.create_default_context()
     context.load_verify_locations(cadata=pem)
     return context
 
 
-def client(ca_pem=""):
+def client(ca_pem="", *, context=None):
     handlers = [urllib.request.ProxyHandler({}), NoRedirect()]
-    if ca_pem:
-        handlers.append(urllib.request.HTTPSHandler(context=controller_context(ca_pem)))
+    if ca_pem or context is not None:
+        handlers.append(urllib.request.HTTPSHandler(context=context or trusted_context(ca_pem)))
     return urllib.request.build_opener(*handlers)
 
 
@@ -222,7 +222,7 @@ def validate_check(c, at="check", host=None):
     positive(need(c, "timeout_seconds", int, at), "timeout_seconds", 300)
     kind = need(c, "type", str, at)
     if kind == "http":
-        fields(c, "type timeout_seconds url scheme port path status contains match")
+        fields(c, "type timeout_seconds url scheme port path status contains match method tls_trust include_headers")
         if "url" in c:
             if {"scheme", "port", "path"} & c.keys():
                 raise ValueError(f"{at}: use either url or scheme, port and path")
@@ -238,6 +238,14 @@ def validate_check(c, at="check", host=None):
             if not isinstance(path, str) or not path.startswith("/") or "#" in path or any(ch.isspace() for ch in path):
                 raise ValueError(f"{at}: path must start with / and contain no spaces")
             url(check_url(c, host), {"http", "https"})
+        if c.get("method", "GET") not in ("GET", "HEAD"):
+            raise ValueError(f"{at}: choose GET or HEAD")
+        if "include_headers" in c:
+            need(c, "include_headers", bool, at)
+        if "tls_trust" in c:
+            scheme = urlsplit(c["url"]).scheme if "url" in c else c["scheme"]
+            if scheme != "https" or c["tls_trust"] not in ("system", "unifi", "acme", "unverified"):
+                raise ValueError(f"{at}: choose a valid certificate policy for an HTTPS check")
         if not 100 <= need(c, "status", int, at) <= 599:
             raise ValueError("invalid HTTP status")
     elif kind == "tcp":
@@ -422,6 +430,41 @@ def send_request(conn,c):
         conn.sendall(c["send"].encode())
 
 
+class CheckCAError(ValueError):
+    pass
+
+
+def with_check_ca(check, sources):
+    source = check.get("tls_trust")
+    if source not in ("acme", "unifi"):
+        return check
+    try:
+        pem = sources[source]()
+    except (KeyError, OSError, ValueError):
+        pem = ""
+    return dict(check, _ca_pem=pem)
+
+
+def open_http(c):
+    policy = c.get("tls_trust", "system")
+    if policy == "unverified":
+        # Isolated to this request. The opener still refuses redirects.
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        context.check_hostname = False
+        context.verify_mode = ssl.CERT_NONE
+        opener = client(context=context)
+    else:
+        pem = c.get("_ca_pem", "")
+        if policy in ("acme", "unifi") and not pem:
+            raise CheckCAError(f"No saved {policy.upper()} CA is available for this check.")
+        opener = client(pem)
+    request = urllib.request.Request(c["url"], method=c.get("method", "GET"))
+    try:
+        return opener.open(request, timeout=c["timeout_seconds"])
+    except urllib.error.HTTPError as response:
+        return response
+
+
 def capture(c, early=False):
     """Collect a bounded response; a short idle gap ends a TCP banner.
 
@@ -441,17 +484,23 @@ def capture(c, early=False):
             result = "response pattern missing"
         return dict(status=None, text=text[:16384], truncated=len(text) > 16384, result=result)
     if c["type"] == "http":
-        try:
-            response = client().open(c["url"], timeout=c["timeout_seconds"])
-        except urllib.error.HTTPError as exc:
-            response = exc
-        with response:
+        with open_http(c) as response:
             status = response.code
             if early and status != c["status"]:
                 return dict(status=status, text="", truncated=False, result=f"HTTP {status}")
+            head = c.get("method") == "HEAD"
+            if head or c.get("include_headers"):
+                version = getattr(response, "version", None) or getattr(getattr(response, "fp", None), "version", 11)
+                protocol = "HTTP/1.0" if version == 10 else "HTTP/1.1"
+                raw.extend(f"{protocol} {status} {response.reason}\r\n".encode("utf-8"))
+                for key, value in response.headers.items():
+                    raw.extend(f"{key}: {value}\r\n".encode("utf-8")[:LIMIT-len(raw)])
+                    if len(raw) == LIMIT:
+                        break
+                raw.extend(b"\r\n"[:LIMIT-len(raw)])
             # read1 returns what has arrived instead of waiting to fill the buffer.
             read = getattr(response, "read1", None) or response.read
-            while len(raw) < LIMIT and not satisfied():
+            while not head and len(raw) < LIMIT and not satisfied():
                 chunk = read(min(8192, LIMIT - len(raw)))
                 if not chunk:
                     break
@@ -482,16 +531,12 @@ def capture(c, early=False):
 
 
 def probe(c):
-    if "match" in c or c["type"] == "dns":
+    if "match" in c or c["type"] == "dns" or (c.get("contains") and (c.get("method") == "HEAD" or c.get("include_headers"))):
         return capture(c, early=True)["result"]
     needle = c.get("contains", "").encode()
     timeout = c["timeout_seconds"]
     if c["type"] == "http":
-        try:
-            response = client().open(c["url"], timeout=timeout)
-        except urllib.error.HTTPError as exc:
-            response = exc
-        with response:
+        with open_http(c) as response:
             if response.code != c["status"]:
                 return f"HTTP {response.code}"
             if not needle:
@@ -561,9 +606,11 @@ def worker():
     try:
         result = json.dumps(capture(c)) if sys.argv[1:] == ["grab"] else probe(c)
     except (OSError, http.client.HTTPException, ValueError) as error:
-        result = type(error).__name__
+        message = str(error) if isinstance(error, CheckCAError) else connection_problem(error)
+        tls_failure = isinstance(getattr(error, "reason", error), ssl.SSLError)
+        result = message if tls_failure or isinstance(error, CheckCAError) else type(error).__name__
         if sys.argv[1:] == ["grab"]:
-            result = json.dumps(dict(error=connection_problem(error), result=result, text="", status=None))
+            result = json.dumps(dict(error=message, result=result, text="", status=None))
     if finished.acquire(blocking=False):
         print(result)
     else:
@@ -610,7 +657,7 @@ def run_device(cfg, d, db, token, dashboard=None, resume=None):
     reserved = bool(db.execute("SELECT 1 FROM incidents WHERE target=? AND mode=?", (target, mode)).fetchone())
     while True:
         action = None
-        results = [sample(c) for c in checks]
+        results = [sample(with_check_ca(c, getattr(dashboard, "check_cas", {}))) for c in checks]
         with dashboard.actions if dashboard else nullcontext():
             if dashboard and dashboard.retired:
                 dashboard.shutdown.wait()

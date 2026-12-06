@@ -36,6 +36,10 @@ class Dashboard:
                     name = "HTTP " + (url.path or "/")
                     label = f"{url.scheme.upper()} {url.port or (443 if url.scheme == 'https' else 80)}"
                     expected = str(c["status"])
+                    if c.get("method") == "HEAD":
+                        name += " (HEAD)"
+                    if c.get("tls_trust") == "unverified":
+                        expected += " · TLS verification off"
                 elif c["type"] == "dns":
                     name = f"DNS {c['record']} {c['name']}"
                     label = f"DNS {c['record']}"
@@ -91,7 +95,7 @@ class Dashboard:
                           status="Healthy" if all(r == "ok" for r in results) else "Failing")
 
     def serve(self, prefs, cfg, address=("0.0.0.0", 8080)):
-        from watch import endpoint_host, resolve_check, save_resume, validate_check, sample
+        from watch import endpoint_host, resolve_check, save_resume, validate_check, sample, with_check_ca
         dashboard = self
         page = (ROOT / "dashboard.html").read_bytes()
 
@@ -106,6 +110,8 @@ class Dashboard:
         users = Accounts(dbpath)
         dashboard.integrations = Integrations(dbpath, cfg["api_base"], prefs.secret("key", "UNIFI_API_KEY"),
                                               prefs.controller_ca_reader(settings.read))
+        dashboard.check_cas = {"unifi": dashboard.integrations.read_ca,
+                               "acme": lambda: settings.read()["root"]}
         dashboard.integrations.start()
 
         class Handler(BaseHTTPRequestHandler):
@@ -236,7 +242,7 @@ class Dashboard:
                             self.refuse(429, "Another test grab is running")
                             return
                         try:
-                            result = sample(resolve_check(payload, host), grab=True)
+                            result = sample(with_check_ca(resolve_check(payload, host), dashboard.check_cas), grab=True)
                             try:
                                 response = json.loads(result)
                             except ValueError:

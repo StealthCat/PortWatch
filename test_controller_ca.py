@@ -12,7 +12,7 @@ from urllib.error import URLError
 from integrations import Integrations
 from management import Preferences
 from tls_settings import DEFAULT, Settings
-from watch import client, cycle
+from watch import client, cycle, sample, validate_check, with_check_ca
 
 
 class ControllerCATests(unittest.TestCase):
@@ -52,6 +52,11 @@ class ControllerCATests(unittest.TestCase):
                     self.end_headers()
                     rows = [{"id":"home","internalReference":"default"}] if "/sites?" in self.path else []
                     self.wfile.write(json.dumps({"data": rows}).encode())
+                def do_HEAD(self):
+                    visits.append((self.command, self.path))
+                    self.send_response(200)
+                    self.send_header("X-Probe", "ready")
+                    self.end_headers()
                 def do_POST(self):
                     visits.append((self.command, self.path))
                     self.send_response(204)
@@ -72,6 +77,30 @@ class ControllerCATests(unittest.TestCase):
             tls = Settings(folder)
             tls.save(dict(DEFAULT, root=ca))
             prefs = Preferences(folder/"prefs")
+            # Exercise the same bounded subprocess used by both scheduled and draft checks.
+            web = dict(type="http", url=origin+"/health", status=200, timeout_seconds=3)
+            sources = {"acme": lambda: tls.read()["root"], "unifi": lambda: ca}
+            for source in ("acme", "unifi", "unverified"):
+                for method, pattern in [("GET", "data"), ("HEAD", "X-Probe: ready")]:
+                    check = dict(web, method=method, tls_trust=source, include_headers=True,
+                                 match={"mode":"all", "patterns":[pattern, "200 OK"]})
+                    validate_check(check)
+                    prepared = with_check_ca(check, sources)
+                    self.assertEqual(sample(prepared), "ok")
+                    grabbed = json.loads(sample(prepared, grab=True))
+                    self.assertEqual(grabbed["result"], "ok")
+                    self.assertIn(pattern, grabbed["text"])
+                    self.assertIn((method,"/health"), visits)
+            with self.assertRaisesRegex(ValueError, "HTTPS"):
+                validate_check(dict(web, url="http://localhost/", tls_trust="unverified"))
+            unknown = json.loads(sample(web, grab=True))
+            self.assertIn("error", unknown)
+            self.assertNotEqual(sample(web), "ok")
+            wrong_name = dict(web,url=web["url"].replace("localhost","127.0.0.1"),tls_trust="unifi")
+            self.assertIn("IP address", sample(with_check_ca(wrong_name, sources)))
+            self.assertEqual(sample(dict(wrong_name, tls_trust="unverified")), "ok")
+            self.assertNotEqual(sample(web), "ok")
+            self.assertIn("No saved",sample(with_check_ca(dict(web, tls_trust="acme"), {})))
             for source in ("acme", "upload"):
                 trust = {"source":source}
                 if source == "upload":
