@@ -4,6 +4,8 @@ import http.client
 import json
 import logging
 import os
+import re
+from pathlib import Path
 import socket
 import sqlite3
 import subprocess
@@ -14,7 +16,7 @@ import tomllib
 import urllib.error
 import urllib.request
 import uuid
-from contextlib import closing
+from contextlib import closing, nullcontext
 from urllib.parse import urlsplit
 
 LOG = logging.getLogger("portwatch")
@@ -69,14 +71,20 @@ def tables(mapping, key, where, header):
 
 def config(path):
     with open(path, "rb") as file:
-        cfg = tomllib.load(file)
+        return validate(tomllib.load(file))
+
+
+def validate(cfg):
+    if not isinstance(cfg, dict):
+        raise ValueError('Expected monitoring settings')
     fields(cfg, "dry_run api_base device")
     need(cfg, "dry_run", bool, "configuration")
     url(need(cfg, "api_base", str, "configuration"), {"https"})
     if urlsplit(cfg["api_base"]).query:
         raise ValueError("api_base cannot contain a query")
     names, ports = set(), set()
-    for number, d in enumerate(tables(cfg, "device", "configuration", "device"), 1):
+    devices = [] if cfg.get("device") == [] else tables(cfg, "device", "configuration", "device")
+    for number, d in enumerate(devices, 1):
         where = f"device {number}"
         fields(d, "name site_id switch_id port interval_seconds failure_seconds recovery_seconds check")
         if not need(d, "name", str, where).strip():
@@ -98,27 +106,99 @@ def config(path):
         ports.add(target)
         for index, c in enumerate(tables(d, "check", where, "device.check"), 1):
             at = f"{where} check {index}"
-            positive(need(c, "timeout_seconds", int, at), "timeout_seconds", 300)
-            kind = need(c, "type", str, at)
-            if kind == "http":
-                fields(c, "type timeout_seconds url status contains")
-                url(need(c, "url", str, at), {"http", "https"})
-                if not 100 <= need(c, "status", int, at) <= 599:
-                    raise ValueError("invalid HTTP status")
-            elif kind == "tcp":
-                fields(c, "type timeout_seconds host port send contains")
-                positive(need(c, "port", int, at), "TCP port", 65535)
-                if not need(c, "host", str, at).strip():
-                    raise ValueError("missing TCP host")
-            else:
-                raise ValueError("unknown check type")
-            for key in ("send", "contains"):
-                if key in c and (not isinstance(c[key], str) or not c[key]):
-                    raise ValueError(f"{key} must be nonempty text")
+            validate_check(c, at)
     return cfg
 
 
+def validate_check(c, at="check"):
+    if not isinstance(c, dict):
+        raise ValueError("Expected check object")
+    positive(need(c, "timeout_seconds", int, at), "timeout_seconds", 300)
+    kind = need(c, "type", str, at)
+    if kind == "http":
+        fields(c, "type timeout_seconds url status contains match")
+        url(need(c, "url", str, at), {"http", "https"})
+        if not 100 <= need(c, "status", int, at) <= 599:
+            raise ValueError("invalid HTTP status")
+    elif kind == "tcp":
+        fields(c, "type timeout_seconds host port send contains match")
+        positive(need(c, "port", int, at), "TCP port", 65535)
+        if not need(c, "host", str, at).strip():
+            raise ValueError("missing TCP host")
+    else:
+        raise ValueError("unknown check type")
+    for key in ("send", "contains"):
+        if key in c and (not isinstance(c[key], str) or not c[key]):
+            raise ValueError(f"{key} must be nonempty text")
+    if "match" in c:
+        rule = c["match"]
+        if "contains" in c or not isinstance(rule, dict) or set(rule) != {"mode", "patterns"}:
+            raise ValueError("Choose one response matching rule")
+        patterns = rule["patterns"]
+        if rule["mode"] not in ("some", "all", "regex") or not isinstance(patterns, list) or not 1 <= len(patterns) <= 64:
+            raise ValueError("Choose some, all or regex and enter 1–64 patterns")
+        if any(not isinstance(s, str) or not 1 <= len(s) <= 1024 for s in patterns):
+            raise ValueError("Patterns must contain 1–1024 characters")
+        if rule["mode"] == "regex":
+            if len(patterns) != 1:
+                raise ValueError("Enter one regex; use | for alternatives")
+            try:
+                re.compile(patterns[0])
+            except (re.error, OverflowError, RecursionError) as exc:
+                raise ValueError("Invalid regular expression") from exc
+
+
+def matches(check, text):
+    if "match" not in check:
+        return check.get("contains", "") in text
+    rule = check["match"]
+    if rule["mode"] == "regex":
+        return re.search(rule["patterns"][0], text) is not None
+    hits = (s in text for s in rule["patterns"])
+    return all(hits) if rule["mode"] == "all" else any(hits)
+
+
+def capture(c):
+    """Collect a bounded response; a short idle gap ends a TCP banner."""
+    status = None
+    if c["type"] == "http":
+        try:
+            response = client().open(c["url"], timeout=c["timeout_seconds"])
+        except urllib.error.HTTPError as exc:
+            response = exc
+        with response:
+            status = response.code
+            raw = response.read(LIMIT)
+    else:
+        raw = bytearray()
+        with socket.create_connection((c["host"], c["port"]), c["timeout_seconds"]) as conn:
+            if "send" in c:
+                conn.sendall(c["send"].encode())
+            if "match" not in c and "contains" not in c:
+                conn.settimeout(min(0.25, c["timeout_seconds"]))
+            while len(raw) < LIMIT:
+                try:
+                    chunk = conn.recv(min(8192, LIMIT - len(raw)))
+                except socket.timeout:
+                    if raw or not ("match" in c or "contains" in c):
+                        break
+                    raise
+                if not chunk:
+                    break
+                raw.extend(chunk)
+                conn.settimeout(0.25)
+    text = raw.decode("utf-8", errors="replace")
+    ok = matches(c, text)
+    result = "ok" if ok else "response pattern missing"
+    if status is not None and status != c["status"]:
+        result = f"HTTP {status}"
+    return dict(status=status, text=text[:16384], truncated=len(text)>16384 or len(raw)==LIMIT, result=result)
+
+
+
 def probe(c):
+    if "match" in c:
+        return capture(c)["result"]
     needle = c.get("contains", "").encode()
     timeout = c["timeout_seconds"]
     if c["type"] == "http":
@@ -148,9 +228,9 @@ def probe(c):
     return "ok" if needle in data else "response text missing"
 
 
-def sample(c):
+def sample(c, grab=False):
     try:
-        run = subprocess.run([sys.executable, __file__, "probe"], input=json.dumps(c),
+        run = subprocess.run([sys.executable, __file__, "grab" if grab else "probe"], input=json.dumps(c),
                              capture_output=True, text=True, timeout=c["timeout_seconds"] + STARTUP_GRACE)
     except subprocess.TimeoutExpired:
         return "timeout"
@@ -172,7 +252,7 @@ def worker():
     deadline.daemon = True
     deadline.start()
     try:
-        result = probe(c)
+        result = json.dumps(capture(c)) if sys.argv[1:] == ["grab"] else probe(c)
     except (OSError, http.client.HTTPException, ValueError) as error:
         result = type(error).__name__
     if finished.acquire(blocking=False):
@@ -214,51 +294,55 @@ def run_device(cfg, d, db, token, dashboard=None):
     while True:
         action = None
         results = [sample(c) for c in d["check"]]
-        now = time.monotonic()
-        if results != previous:
-            LOG.info("%s checks (configuration order): %s", name, results)
-            previous = results
-        if all(result == "ok" for result in results):
-            failed = None
-            healthy = now if healthy is None else healthy
-            if now - healthy >= d["recovery_seconds"]:
-                if release(db, target, mode):
-                    reserved = False
-                    action = "Recovered and rearmed"
-                    LOG.info("%s recovered and rearmed", name)
-        else:
-            healthy = None
-            failed = now if failed is None else failed
-            if now - failed >= d["failure_seconds"] and reserve(db, target, mode):
-                reserved = True
-                if cfg["dry_run"]:
-                    action = "Dry run recorded a proposed PoE cycle"
-                    LOG.warning("%s DRY RUN would cycle %s", name, target)
-                else:
-                    try:
-                        status = cycle(target, token)
-                        action = f"Controller accepted PoE cycle (HTTP {status})"
-                        LOG.warning("%s cycle accepted HTTP %s for %s", name, status, target)
-                    except urllib.error.HTTPError as exc:
-                        if 400 <= exc.code < 500:
-                            # The controller refused the request, so no cycle happened. Rearm and
-                            # wait a full failure window before the next attempt.
-                            release(db, target, mode)
-                            reserved = False
-                            failed = now
-                            action = f"Controller rejected PoE cycle (HTTP {exc.code}); will retry"
-                            LOG.error("%s cycle rejected HTTP %s for %s; check the API key and port mapping",
-                                      name, exc.code, target)
-                        else:
+        with dashboard.actions if dashboard else nullcontext():
+            if dashboard and dashboard.retired:
+                dashboard.shutdown.wait()
+                return
+            now = time.monotonic()
+            if results != previous:
+                LOG.info("%s checks (configuration order): %s", name, results)
+                previous = results
+            if all(result == "ok" for result in results):
+                failed = None
+                healthy = now if healthy is None else healthy
+                if now - healthy >= d["recovery_seconds"]:
+                    if release(db, target, mode):
+                        reserved = False
+                        action = "Recovered and rearmed"
+                        LOG.info("%s recovered and rearmed", name)
+            else:
+                healthy = None
+                failed = now if failed is None else failed
+                if now - failed >= d["failure_seconds"] and reserve(db, target, mode):
+                    reserved = True
+                    if cfg["dry_run"]:
+                        action = "Dry run recorded a proposed PoE cycle"
+                        LOG.warning("%s DRY RUN would cycle %s", name, target)
+                    else:
+                        try:
+                            status = cycle(target, token)
+                            action = f"Controller accepted PoE cycle (HTTP {status})"
+                            LOG.warning("%s cycle accepted HTTP %s for %s", name, status, target)
+                        except urllib.error.HTTPError as exc:
+                            if 400 <= exc.code < 500:
+                                # The controller refused the request, so no cycle happened. Rearm and
+                                # wait a full failure window before the next attempt.
+                                release(db, target, mode)
+                                reserved = False
+                                failed = now
+                                action = f"Controller rejected PoE cycle (HTTP {exc.code}); will retry"
+                                LOG.error("%s cycle rejected HTTP %s for %s; check the API key and port mapping",
+                                          name, exc.code, target)
+                            else:
+                                action = "PoE cycle unconfirmed; inspect controller"
+                                LOG.error("%s cycle unconfirmed (HTTP %s) for %s; inspect controller",
+                                          name, exc.code, target)
+                        except (OSError, http.client.HTTPException) as exc:
                             action = "PoE cycle unconfirmed; inspect controller"
-                            LOG.error("%s cycle unconfirmed (HTTP %s) for %s; inspect controller",
-                                      name, exc.code, target)
-                    except (OSError, http.client.HTTPException) as exc:
-                        action = "PoE cycle unconfirmed; inspect controller"
-                        LOG.error("%s cycle unconfirmed (%s) for %s; inspect controller", name, exc, target)
-        if dashboard:
-            since = None if failed is None else time.time() - (time.monotonic() - failed)
-            dashboard.update(name, results, since, reserved, action)
+                            LOG.error("%s cycle unconfirmed (%s) for %s; inspect controller", name, exc, target)
+            if dashboard:
+                since = None if failed is None else time.time() - (time.monotonic() - failed)
+                dashboard.update(name, results, since, reserved, action)
         time.sleep(d["interval_seconds"])
 
 
@@ -267,8 +351,10 @@ def main():
     if sys.argv[1:] == ["--version"]:
         print(VERSION)
         return
+    from management import Preferences
+    prefs = Preferences(Path(os.getenv("STATE_DB", "/state/watch.sqlite")).with_name("preferences.json"))
     try:
-        cfg = config(os.getenv("CONFIG", "/config/watch.toml"))
+        cfg = validate(prefs.data["config"]) if "config" in prefs.data else config(os.getenv("CONFIG", "/config/watch.toml"))
     except (OSError, ValueError) as exc:
         raise SystemExit(f"Invalid configuration: {exc}") from None
     if sys.argv[1:] == ["validate"]:
@@ -276,7 +362,7 @@ def main():
         return
     token = None
     if not cfg["dry_run"]:
-        token = os.getenv("UNIFI_API_KEY", "").strip()
+        token = prefs.secret("key", "UNIFI_API_KEY").strip()
         if not token:
             raise SystemExit("live mode requires UNIFI_API_KEY")
     dbpath = os.getenv("STATE_DB", "/state/watch.sqlite")
@@ -284,9 +370,11 @@ def main():
         db.execute("CREATE TABLE IF NOT EXISTS incidents(target TEXT, mode TEXT, PRIMARY KEY(target, mode))")
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     LOG.info("Starting %d device(s), dry_run=%s", len(cfg["device"]), cfg["dry_run"])
-    pool = concurrent.futures.ThreadPoolExecutor(max_workers=len(cfg["device"]))
+    pool = concurrent.futures.ThreadPoolExecutor(max_workers=max(1, len(cfg["device"])))
     dashboard = Dashboard(cfg)
-    dashboard.serve()
+    dashboard.serve(prefs, cfg)
+    if not cfg["device"]:
+        threading.Event().wait()
     jobs = [pool.submit(monitor, cfg, d, dbpath, token, dashboard) for d in cfg["device"]]
     done, _ = concurrent.futures.wait(jobs, return_when=concurrent.futures.FIRST_COMPLETED)
     try:
@@ -297,7 +385,7 @@ def main():
 
 
 if __name__ == "__main__":
-    if sys.argv[1:] == ["probe"]:
+    if sys.argv[1:] in (["probe"], ["grab"]):
         worker()
     else:
         main()

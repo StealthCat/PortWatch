@@ -42,14 +42,14 @@ def validate(data):
     return dict(enabled=data["enabled"], hostname=host, directory=ca, root=pem)
 
 
-def atomic_write(path, text):
+def atomic_write(path, text, mode=0o644):
     with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as tmp:
         staged = Path(tmp.name)
         tmp.write(text)
         tmp.flush()
         os.fsync(tmp.fileno())
     try:
-        staged.chmod(0o644)
+        staged.chmod(mode)
         staged.replace(path)
     finally:
         staged.unlink(missing_ok=True)

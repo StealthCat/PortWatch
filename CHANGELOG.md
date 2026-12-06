@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.2.0
+
+1. Manage endpoints, HTTP and TCP port checks, UniFi credentials, timing, operating mode and management credentials from Settings. [PR #3](https://github.com/StealthCat/PortWatch/pull/3)
+2. Preview real responses with Test grab and configure some, all or regular-expression matches. Configure Docker bindings as a Compose override, and reach the existing TLS and ACME settings from the same menu.
+
 ## 1.1.1
 
 1. Keep monitoring when a probe cannot run, measure probe timeouts from probe start, and retry a PoE cycle the controller refused. [PR #2](https://github.com/StealthCat/PortWatch/pull/2)
