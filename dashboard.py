@@ -32,20 +32,24 @@ class Dashboard:
             for c in device["check"]:
                 c = resolve_check(c, device.get("host"))
                 if c["type"] == "http":
-                    name = "HTTP " + (urlsplit(c["url"]).path or "/")
+                    url = urlsplit(c["url"])
+                    name = "HTTP " + (url.path or "/")
+                    label = f"{url.scheme.upper()} {url.port or (443 if url.scheme == 'https' else 80)}"
                     expected = str(c["status"])
                 elif c["type"] == "dns":
                     name = f"DNS {c['record']} {c['name']}"
+                    label = f"DNS {c['record']}"
                     expected = "Answered"
                 else:
                     name = f"TCP :{c['port']}"
+                    label = f"TCP {c['port']}"
                     expected = "Connected"
                 if "contains" in c:
                     expected += " + " + c["contains"]
                 if "match" in c:
                     rule = c["match"]
                     expected += " + " + rule["mode"] + ": " + " | ".join(rule["patterns"])
-                checks.append(dict(name=name, expected=expected, result="Pending"))
+                checks.append(dict(name=name, label=label, expected=expected, result="Pending"))
             self.devices[device["name"]] = dict(name=device["name"], site=device["site_id"], switch=device["switch_id"],
                 port=device["port"], threshold=device["failure_seconds"], since=None, reserved=False,
                 status="Pending", checks=checks, events=[])
