@@ -56,3 +56,70 @@ class ControllerAddressTests(unittest.TestCase):
             self.assertIn("HTTP 401", report)
             self.assertNotIn("sensitive", report)
             self.assertIn("check the API key", service.health["detail"])
+
+
+class MonitorRouteTests(unittest.TestCase):
+    """The monitor loop with a hostname-only controller, whose API route is discovered later."""
+    SUFFIX = "/sites/s/devices/w/interfaces/ports/1/actions"
+    ROUTES = controller_routes("controller.lan")
+
+    def run_monitor(self, path, resolved, rounds=6):
+        """Fail every round; resolved gives the discovered route seen at each round."""
+        import watch
+        cfg = dict(dry_run=False, api_base="https://controller.lan")
+        d = dict(name="radio", site_id="s", switch_id="w", port=1, interval_seconds=1,
+                 failure_seconds=2, recovery_seconds=2, check=[{}])
+        board = MagicMock(retired=False)
+        seen = iter(resolved)
+
+        def sample(check):
+            board.integrations.resolved = next(seen)
+            return "bad"
+
+        with patch.object(watch, "sample", side_effect=sample), patch.object(watch.time, "sleep"), \
+             patch.object(watch.time, "monotonic", side_effect=(n // 2 for n in range(4 * rounds))), \
+             patch.object(watch, "cycle", return_value=204) as cycle, self.assertLogs("portwatch", "INFO") as logs:
+            with self.assertRaises(StopIteration):
+                watch.monitor(cfg, d, path, "key", board)
+        actions = [call.args[4] for call in board.update.call_args_list if call.args[4]]
+        return cycle, actions, logs.output, board
+
+    def database(self, tmp):
+        import sqlite3
+        path = str(Path(tmp) / "db")
+        with sqlite3.connect(path) as db:
+            db.execute("CREATE TABLE incidents(target TEXT, mode TEXT, PRIMARY KEY(target, mode))")
+        return path
+
+    def held(self, path):
+        import sqlite3
+        with sqlite3.connect(path) as db:
+            return [row[0] for row in db.execute("SELECT target FROM incidents")]
+
+    def test_waits_visibly_until_the_route_is_discovered(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = self.database(tmp)
+            cycle, actions, logs, _ = self.run_monitor(path, [""] * 6)
+            self.assertEqual(cycle.call_count, 0)
+            self.assertEqual(actions, ["PoE cycle waiting for controller discovery"])
+            self.assertEqual(sum("cycle is waiting" in line for line in logs), 1)
+            self.assertEqual(self.held(path), [])
+
+    def test_cycles_once_on_the_discovered_route(self):
+        standalone = self.ROUTES[-1]
+        self.assertNotEqual(standalone, self.ROUTES[0])
+        with tempfile.TemporaryDirectory() as tmp:
+            path = self.database(tmp)
+            cycle, actions, _, board = self.run_monitor(path, ["", "", "", standalone, standalone, standalone])
+            self.assertEqual(cycle.call_count, 1)
+            target, token, opener = cycle.call_args.args
+            self.assertEqual((target, token), (standalone + self.SUFFIX, "key"))
+            self.assertIs(opener, board.integrations.controller_client)
+            self.assertEqual(actions, ["PoE cycle waiting for controller discovery", "Controller accepted PoE cycle (HTTP 204)"])
+            self.assertEqual(self.held(path), [standalone + self.SUFFIX])
+            # After a restart the first candidate route is assumed until discovery completes; the
+            # reservation stored under the discovered route must still suppress a second cycle.
+            cycle, actions, _, _ = self.run_monitor(path, [standalone] * 6)
+            self.assertEqual(cycle.call_count, 0)
+            self.assertEqual(actions, [])
+            self.assertEqual(self.held(path), [standalone + self.SUFFIX])

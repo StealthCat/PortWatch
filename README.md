@@ -81,7 +81,7 @@ The controller must support the Network Integration API's Execute Port Action op
 
 ## Web settings
 
-Open **Settings** and sign in as an administrator. **Endpoints** adds or removes monitored devices, sets the UniFi site/switch/physical PoE port and timers, and adds multiple HTTP or TCP service ports to the same device. **UniFi & monitoring** manages the controller address, write-only API key and dry-run/live mode. **TLS & ACME** opens certificate settings.
+Open **Settings** and sign in as an administrator. **Endpoints** lists your devices in a menu and edits one at a time; port checks collapse to a one-line summary, timing sits in its own collapsed section, and **Duplicate endpoint** copies a device's checks and timing for a new port. It adds or removes monitored devices, sets the UniFi site/switch/physical PoE port and timers, and adds multiple HTTP or TCP service ports to the same device. **UniFi & monitoring** manages the controller address, write-only API key and dry-run/live mode. **TLS & ACME** opens certificate settings.
 
 For a port check, enter an HTTP URL (including its port) or a TCP host and port. Use **Test grab** before saving to see the actual status and response. Select response text to build the rule or enter it directly, then grab again to check the result. The test uses the draft check, including its optional TCP request, and never submits a PoE action. HTTP status is checked alongside the response rule.
 

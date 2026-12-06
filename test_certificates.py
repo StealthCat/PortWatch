@@ -34,7 +34,20 @@ class CertificateTests(unittest.TestCase):
                     s.save(dict(data,**edits))
                 self.assertEqual(s.file.read_text(),original)
             self.assertEqual(Settings(folder).read(),s.read())
+            first = s.read()["uploaded"]
+            # Rotating the certificate removes the superseded key and chain.
+            subprocess.run(["openssl","req","-x509","-newkey","rsa:2048","-nodes","-days","2",
+                            "-subj","/CN=watch.example.test","-addext","subjectAltName=DNS:watch.example.test",
+                            "-keyout",str(key),"-out",str(cert)],check=True,capture_output=True)
+            s.save(dict(data,certificate=cert.read_text(),private_key=key.read_text()))
+            second = s.read()["uploaded"]
+            self.assertNotEqual(first, second)
+            self.assertEqual(sorted(p.name for p in folder.glob("*.key")), sorted([second+".key", "source.key"]))
+            self.assertFalse((folder/(first+".pem")).exists())
             s.save(dict(DEFAULT,enabled=True,hostname="watch.example.test"))
+            # Leaving uploaded mode removes the stored key as well.
+            self.assertEqual([p.name for p in folder.glob("*.key")], ["source.key"])
+            self.assertTrue(cert.exists())
             with patch("tls_settings.socket.create_connection",side_effect=OSError):
                 s.check()
             self.assertFalse(s.public()["ready"])

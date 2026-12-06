@@ -4,6 +4,7 @@ import subprocess
 import time
 import hashlib
 import json
+import logging
 import os
 import re
 import ssl
@@ -125,6 +126,18 @@ class Settings:
                 settings.update(mode=mode,uploaded=ident)
             self.render(settings,False)
             self.ready = False
+            self.prune(settings)
+
+    def prune(self, settings):
+        """Delete uploaded keys, chains and CA roots the saved settings no longer use."""
+        keep = set()
+        if settings.get("mode") == "uploaded":
+            keep |= {settings["uploaded"]+".key", settings["uploaded"]+".pem"}
+        if settings["root"]:
+            keep.add("ca-"+hashlib.sha256(settings["root"].encode()).hexdigest()+".pem")
+        for path in self.folder.iterdir():
+            if re.fullmatch(r"(?:[0-9a-f]{64}\.(?:key|pem)|ca-[0-9a-f]{64}\.pem)", path.name) and path.name not in keep:
+                path.unlink(missing_ok=True)
 
     def render(self, settings, ready):
         config = "# " + json.dumps(settings) + "\n{\n  auto_https disable_redirects\n}\n"
@@ -180,7 +193,11 @@ class Settings:
     def watch(self):
         def monitor():
             while True:
-                self.check()
+                try:
+                    self.check()
+                except Exception:
+                    # Keep watching: a later pass can still switch the redirect.
+                    logging.exception("HTTPS readiness check failed")
                 time.sleep(5)
         threading.Thread(target=monitor,daemon=True).start()
 

@@ -385,6 +385,7 @@ def run_device(cfg, d, db, token, dashboard=None):
     target = (routes[0] if routes else "") + suffix
     mode = "dry" if cfg["dry_run"] else "live"
     failed = healthy = previous = None
+    waiting = False
     reserved = bool(db.execute("SELECT 1 FROM incidents WHERE target=? AND mode=?", (target, mode)).fetchone())
     while True:
         action = None
@@ -405,6 +406,7 @@ def run_device(cfg, d, db, token, dashboard=None):
                 previous = results
             if all(result == "ok" for result in results):
                 failed = None
+                waiting = False
                 healthy = now if healthy is None else healthy
                 if now - healthy >= d["recovery_seconds"]:
                     if release(db, target, mode):
@@ -414,7 +416,13 @@ def run_device(cfg, d, db, token, dashboard=None):
             else:
                 healthy = None
                 failed = now if failed is None else failed
-                if (resolved or cfg["dry_run"]) and now - failed >= d["failure_seconds"] and reserve(db, target, mode):
+                if not (resolved or cfg["dry_run"]):
+                    # No request can be sent until the heartbeat finds the controller's API route.
+                    if now - failed >= d["failure_seconds"] and not waiting:
+                        waiting = True
+                        action = "PoE cycle waiting for controller discovery"
+                        LOG.warning("%s cycle is waiting: the controller API route has not been discovered", name)
+                elif now - failed >= d["failure_seconds"] and reserve(db, target, mode):
                     reserved = True
                     if cfg["dry_run"]:
                         action = "Dry run recorded a proposed PoE cycle"
