@@ -1,5 +1,6 @@
 """PortWatch service and bounded probe worker."""
 import concurrent.futures
+import hashlib
 import http.client
 import ipaddress
 import json
@@ -10,6 +11,7 @@ from functools import lru_cache
 from pathlib import Path
 import socket
 import ssl
+import struct
 import sqlite3
 import subprocess
 import sys
@@ -24,6 +26,7 @@ from urllib.parse import urlsplit
 
 LOG = logging.getLogger("portwatch")
 LIMIT = 1024 * 1024
+RESUME_WINDOW = 60  # Seconds a settings reload may take and still continue its countdowns.
 STARTUP_GRACE = 10  # Seconds allowed for a probe worker to start, beyond the probe's own timeout.
 
 
@@ -130,10 +133,12 @@ def validate(cfg):
     devices = [] if cfg.get("device") == [] else tables(cfg, "device", "configuration", "device")
     for number, d in enumerate(devices, 1):
         where = f"device {number}"
-        fields(d, "name site_id switch_id port interval_seconds failure_seconds recovery_seconds check")
+        fields(d, "name host site_id switch_id port interval_seconds failure_seconds recovery_seconds check")
         if not need(d, "name", str, where).strip():
             raise ValueError(f"{where}: name cannot be blank")
         where = f"device {d['name']!r}"
+        if "host" in d:
+            d["host"] = endpoint_host(need(d, "host", str, where), where)
         for key in ("site_id", "switch_id"):
             value = need(d, key, str, where)
             try:
@@ -150,25 +155,111 @@ def validate(cfg):
         ports.add(target)
         for index, c in enumerate(tables(d, "check", where, "device.check"), 1):
             at = f"{where} check {index}"
-            validate_check(c, at)
+            validate_check(c, at, d.get("host"))
     return cfg
 
 
-def validate_check(c, at="check"):
+def endpoint_host(value, where="endpoint"):
+    """The one address an endpoint's checks share: a hostname or IP literal, nothing else."""
+    host = value.strip() if isinstance(value, str) else ""
+    if not host or any(ch.isspace() or ch in "/@?#\\" for ch in host):
+        raise ValueError(f"{where}: enter a hostname or IP address for the host")
+    return host
+
+
+def check_url(c, host):
+    literal = f"[{host}]" if ":" in host and not host.startswith("[") else host
+    port = f":{c['port']}" if "port" in c else ""
+    return f"{c['scheme']}://{literal}{port}{c.get('path', '/')}"
+
+
+def resolve_check(c, host=None):
+    """Return the check a probe runs, with the endpoint host filled in where the check has none."""
+    c = dict(c)
+    if c.get("type") == "tcp":
+        c.setdefault("host", host)
+    elif c.get("type") == "dns":
+        c.setdefault("host", host)
+        c.setdefault("port", 53)
+        c.setdefault("record", "A")
+    elif c.get("type") == "http" and "url" not in c:
+        c["url"] = check_url(c, host)
+        for key in ("scheme", "port", "path"):
+            c.pop(key, None)
+    return c
+
+
+def fingerprint(d):
+    """Identify an endpoint by its whole definition, so any edit to it counts as a change."""
+    return hashlib.sha256(json.dumps(d, sort_keys=True).encode()).hexdigest()
+
+
+def save_resume(path, snapshot):
+    from tls_settings import atomic_write
+    atomic_write(path, json.dumps(snapshot), mode=0o600)
+
+
+def load_resume(path):
+    """Read, once, the countdowns a settings reload left behind. Stale or damaged files are ignored."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        path.unlink()
+        gap = time.time() - data["saved_at"]
+        if not 0 <= gap <= RESUME_WINDOW:
+            return {}
+        for entry in data["devices"].values():
+            for key in ("failed", "healthy"):
+                if entry[key] is not None:
+                    entry[key] += gap
+        return data["devices"]
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return {}
+
+
+def validate_check(c, at="check", host=None):
     if not isinstance(c, dict):
         raise ValueError("Expected check object")
     positive(need(c, "timeout_seconds", int, at), "timeout_seconds", 300)
     kind = need(c, "type", str, at)
     if kind == "http":
-        fields(c, "type timeout_seconds url status contains match")
-        url(need(c, "url", str, at), {"http", "https"})
+        fields(c, "type timeout_seconds url scheme port path status contains match")
+        if "url" in c:
+            if {"scheme", "port", "path"} & c.keys():
+                raise ValueError(f"{at}: use either url or scheme, port and path")
+            url(need(c, "url", str, at), {"http", "https"})
+        else:
+            if not host:
+                raise ValueError(f"{at}: set the endpoint host or give the check a url")
+            if need(c, "scheme", str, at) not in ("http", "https"):
+                raise ValueError(f"{at}: scheme must be http or https")
+            if "port" in c:
+                positive(need(c, "port", int, at), "HTTP port", 65535)
+            path = c.get("path", "/")
+            if not isinstance(path, str) or not path.startswith("/") or "#" in path or any(ch.isspace() for ch in path):
+                raise ValueError(f"{at}: path must start with / and contain no spaces")
+            url(check_url(c, host), {"http", "https"})
         if not 100 <= need(c, "status", int, at) <= 599:
             raise ValueError("invalid HTTP status")
     elif kind == "tcp":
         fields(c, "type timeout_seconds host port send wire contains match")
         positive(need(c, "port", int, at), "TCP port", 65535)
-        if not need(c, "host", str, at).strip():
+        if "host" in c:
+            if not need(c, "host", str, at).strip():
+                raise ValueError("missing TCP host")
+        elif not host:
             raise ValueError("missing TCP host")
+    elif kind == "dns":
+        fields(c, "type timeout_seconds host port name record contains match")
+        if "port" in c:
+            positive(need(c, "port", int, at), "DNS port", 65535)
+        if "host" in c:
+            if not need(c, "host", str, at).strip():
+                raise ValueError("missing DNS server host")
+        elif not host:
+            raise ValueError("missing DNS server host")
+        dns_name(need(c, "name", str, at), at)
+        if "record" in c and need(c, "record", str, at) not in DNS_RECORDS:
+            raise ValueError(f"{at}: record must be one of {', '.join(DNS_RECORDS)}")
     else:
         raise ValueError("unknown check type")
     if "wire" in c and (c["wire"] != "rdp-negotiate" or "send" in c):
@@ -204,6 +295,126 @@ def matches(check, text):
     return all(hits) if rule["mode"] == "all" else any(hits)
 
 
+DNS_RECORDS = dict(A=1, NS=2, CNAME=5, SOA=6, PTR=12, MX=15, TXT=16, AAAA=28, SRV=33)
+DNS_RCODES = {1: "FORMERR", 2: "SERVFAIL", 3: "NXDOMAIN", 4: "NOTIMP", 5: "REFUSED"}
+
+
+def dns_name(value, where="check"):
+    """Encode a query name as DNS labels, rejecting anything a server would not accept."""
+    labels = value.strip().rstrip(".").split(".") if isinstance(value, str) else []
+    ok = labels and len(".".join(labels)) <= 253 and all(
+        1 <= len(label) <= 63 and label.isascii() and label.replace("-", "").replace("_", "").isalnum()
+        for label in labels)
+    if not ok:
+        raise ValueError(f"{where}: enter the name to query, for example example.com")
+    return b"".join(bytes([len(label)]) + label.encode() for label in labels) + b"\0"
+
+
+def dns_read_name(data, at):
+    """Return (name, offset after it), following compression pointers a bounded number of times."""
+    labels, after, hops = [], None, 0
+    while True:
+        size = data[at]
+        if size & 0xC0 == 0xC0:
+            if after is None:
+                after = at + 2
+            at = (size & 0x3F) << 8 | data[at + 1]
+            hops += 1
+            if hops > 64:
+                raise ValueError("DNS name loops")
+        elif size & 0xC0:
+            raise ValueError("bad DNS label")
+        elif size == 0:
+            return ".".join(labels) or ".", at + 1 if after is None else after
+        else:
+            labels.append(data[at + 1:at + 1 + size].decode("ascii", errors="replace"))
+            at += 1 + size
+
+
+def dns_answers(data, question):
+    """Check a reply against the question and render its answer records as text lines."""
+    try:
+        flags, asked, count = struct.unpack("!HHH", data[2:8])
+        if not flags & 0x8000 or asked != 1 or data[12:12 + len(question)].lower() != question.lower():
+            raise ValueError("not a reply to this DNS query")
+        code = flags & 0xF
+        if code:
+            return "DNS " + DNS_RCODES.get(code, f"error {code}"), ""
+        names = {number: label for label, number in DNS_RECORDS.items()}
+        at, lines = 12 + len(question), []
+        for _ in range(count):
+            owner, at = dns_read_name(data, at)
+            kind, _, _, size = struct.unpack("!HHIH", data[at:at + 10])
+            at, end = at + 10, at + 10 + size
+            if end > len(data):
+                raise ValueError("truncated DNS record")
+            body = data[at:end]
+            if kind in (1, 28) and size == (4 if kind == 1 else 16):
+                value = socket.inet_ntop(socket.AF_INET if kind == 1 else socket.AF_INET6, body)
+            elif kind in (2, 5, 12):
+                value = dns_read_name(data, at)[0]
+            elif kind == 15:
+                value = f"{struct.unpack('!H', body[:2])[0]} {dns_read_name(data, at + 2)[0]}"
+            elif kind == 33:
+                value = "%d %d %d " % struct.unpack("!HHH", body[:6]) + dns_read_name(data, at + 6)[0]
+            elif kind == 6:
+                primary, after = dns_read_name(data, at)
+                mailbox, after = dns_read_name(data, after)
+                value = f"{primary} {mailbox} {struct.unpack('!I', data[after:after + 4])[0]}"
+            elif kind == 16:
+                parts, i = [], 0
+                while i < size:
+                    parts.append(body[i + 1:i + 1 + body[i]].decode("utf-8", errors="replace"))
+                    i += 1 + body[i]
+                value = " ".join(f'"{part}"' for part in parts)
+            else:
+                value = body.hex()
+            lines.append(f"{owner} {names.get(kind, f'TYPE{kind}')} {value}")
+            at = end
+    except (IndexError, struct.error) as exc:
+        raise ValueError("malformed DNS reply") from exc
+    return ("ok" if lines else "no DNS answer"), "\n".join(lines)
+
+
+def dns_query(c):
+    """Ask the endpoint's DNS server one question; return (result, answer text).
+
+    UDP first, resent each second until the timeout so one lost datagram is not an outage,
+    then TCP when the server marks the reply truncated.
+    """
+    question = dns_name(c["name"]) + struct.pack("!HH", DNS_RECORDS[c["record"]], 1)
+    ident = os.urandom(2)
+    packet = ident + struct.pack("!HHHHH", 0x0100, 1, 0, 0, 0) + question
+    timeout, started = c["timeout_seconds"], time.monotonic()
+    family, _, _, _, address = socket.getaddrinfo(c["host"], c["port"], type=socket.SOCK_DGRAM)[0]
+    reply = None
+    with socket.socket(family, socket.SOCK_DGRAM) as conn:
+        conn.connect(address)
+        while reply is None:
+            left = timeout - (time.monotonic() - started)
+            if left <= 0:
+                raise TimeoutError("no DNS reply")
+            conn.send(packet)
+            conn.settimeout(min(1, left))
+            try:
+                while reply is None:
+                    data = conn.recv(4096)
+                    if data[:2] == ident:
+                        reply = data
+            except socket.timeout:
+                pass
+    if len(reply) > 3 and reply[2] & 0x02:
+        left = max(0.1, timeout - (time.monotonic() - started))
+        with socket.create_connection((c["host"], c["port"]), left) as conn:
+            conn.sendall(struct.pack("!H", len(packet)) + packet)
+            reader = conn.makefile("rb")
+            size = reader.read(2)
+            reply = reader.read(struct.unpack("!H", size)[0]) if len(size) == 2 else b""
+        if reply[:2] != ident:
+            raise ValueError("not a reply to this DNS query")
+    return dns_answers(reply, question)
+
+
 def send_request(conn,c):
     if c.get("wire") == "rdp-negotiate":
         conn.sendall(bytes.fromhex("030000130ee000000000000100080003000000"))
@@ -224,6 +435,11 @@ def capture(c, early=False):
     def satisfied():
         return early and wanted and matches(c, raw.decode("utf-8", errors="replace"))
 
+    if c["type"] == "dns":
+        result, text = dns_query(c)
+        if result == "ok" and not matches(c, text):
+            result = "response pattern missing"
+        return dict(status=None, text=text[:16384], truncated=len(text) > 16384, result=result)
     if c["type"] == "http":
         try:
             response = client().open(c["url"], timeout=c["timeout_seconds"])
@@ -266,7 +482,7 @@ def capture(c, early=False):
 
 
 def probe(c):
-    if "match" in c:
+    if "match" in c or c["type"] == "dns":
         return capture(c, early=True)["result"]
     needle = c.get("contains", "").encode()
     timeout = c["timeout_seconds"]
@@ -372,23 +588,29 @@ def cycle(target, token, opener=None):
         return response.status
 
 
-def monitor(cfg, d, dbpath, token, dashboard=None):
+def monitor(cfg, d, dbpath, token, dashboard=None, resume=None):
     with closing(sqlite3.connect(dbpath, timeout=30)) as db:
-        run_device(cfg, d, db, token, dashboard)
+        run_device(cfg, d, db, token, dashboard, resume)
 
 
-def run_device(cfg, d, db, token, dashboard=None):
+def run_device(cfg, d, db, token, dashboard=None, resume=None):
     name = d["name"]
+    checks = [resolve_check(c, d.get("host")) for c in d["check"]]
     routes = controller_routes(cfg["api_base"])
     suffix = (f"/sites/{d['site_id']}/devices/"
               f"{d['switch_id']}/interfaces/ports/{d['port']}/actions")
     target = (routes[0] if routes else "") + suffix
     mode = "dry" if cfg["dry_run"] else "live"
     failed = healthy = previous = None
+    waiting = False
+    if resume:
+        # A settings reload that left this endpoint untouched continues its countdowns.
+        failed, healthy = (None if resume.get(key) is None else time.monotonic() - resume[key]
+                           for key in ("failed", "healthy"))
     reserved = bool(db.execute("SELECT 1 FROM incidents WHERE target=? AND mode=?", (target, mode)).fetchone())
     while True:
         action = None
-        results = [sample(c) for c in d["check"]]
+        results = [sample(c) for c in checks]
         with dashboard.actions if dashboard else nullcontext():
             if dashboard and dashboard.retired:
                 dashboard.shutdown.wait()
@@ -405,6 +627,7 @@ def run_device(cfg, d, db, token, dashboard=None):
                 previous = results
             if all(result == "ok" for result in results):
                 failed = None
+                waiting = False
                 healthy = now if healthy is None else healthy
                 if now - healthy >= d["recovery_seconds"]:
                     if release(db, target, mode):
@@ -414,7 +637,13 @@ def run_device(cfg, d, db, token, dashboard=None):
             else:
                 healthy = None
                 failed = now if failed is None else failed
-                if (resolved or cfg["dry_run"]) and now - failed >= d["failure_seconds"] and reserve(db, target, mode):
+                if not (resolved or cfg["dry_run"]):
+                    # No request can be sent until the heartbeat finds the controller's API route.
+                    if now - failed >= d["failure_seconds"] and not waiting:
+                        waiting = True
+                        action = "PoE cycle waiting for controller discovery"
+                        LOG.warning("%s cycle is waiting: the controller API route has not been discovered", name)
+                elif now - failed >= d["failure_seconds"] and reserve(db, target, mode):
                     reserved = True
                     if cfg["dry_run"]:
                         action = "Dry run recorded a proposed PoE cycle"
@@ -444,6 +673,7 @@ def run_device(cfg, d, db, token, dashboard=None):
             if dashboard:
                 since = None if failed is None else time.time() - (time.monotonic() - failed)
                 dashboard.update(name, results, since, reserved, action)
+                dashboard.timers[name] = (failed, healthy)
                 try:
                     dashboard.integrations.observe(target, name, all(r == "ok" for r in results),
                                                    bool(action and action.startswith("Controller accepted PoE cycle")))
@@ -478,11 +708,12 @@ def main():
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     LOG.info("Starting %d device(s), dry_run=%s", len(cfg["device"]), cfg["dry_run"])
     pool = concurrent.futures.ThreadPoolExecutor(max_workers=max(1, len(cfg["device"])))
-    dashboard = Dashboard(cfg)
+    resume = load_resume(Path(dbpath).with_name("resume.json"))
+    dashboard = Dashboard(cfg, resume)
     dashboard.serve(prefs, cfg)
     if not cfg["device"]:
         threading.Event().wait()
-    jobs = [pool.submit(monitor, cfg, d, dbpath, token, dashboard) for d in cfg["device"]]
+    jobs = [pool.submit(monitor, cfg, d, dbpath, token, dashboard, resume.get(fingerprint(d))) for d in cfg["device"]]
     done, _ = concurrent.futures.wait(jobs, return_when=concurrent.futures.FIRST_COMPLETED)
     try:
         next(iter(done)).result()

@@ -1,6 +1,7 @@
 """Read-only snapshots for the local dashboard."""
 import html
 import json
+import logging
 import os
 from tls_settings import Settings
 import sys
@@ -16,7 +17,10 @@ VERSION = (ROOT / "VERSION").read_text().strip()
 
 
 class Dashboard:
-    def __init__(self, cfg):
+    def __init__(self, cfg, resume=None):
+        from watch import fingerprint, resolve_check
+        self.timers = {}        # name -> (failed, healthy) monotonic marks, written by each monitor
+        self.fingerprints = {}
         self.actions = threading.Lock()
         self.retired = False
         self.shutdown = threading.Event()
@@ -26,9 +30,13 @@ class Dashboard:
         for device in cfg["device"]:
             checks = []
             for c in device["check"]:
+                c = resolve_check(c, device.get("host"))
                 if c["type"] == "http":
                     name = "HTTP " + (urlsplit(c["url"]).path or "/")
                     expected = str(c["status"])
+                elif c["type"] == "dns":
+                    name = f"DNS {c['record']} {c['name']}"
+                    expected = "Answered"
                 else:
                     name = f"TCP :{c['port']}"
                     expected = "Connected"
@@ -41,6 +49,27 @@ class Dashboard:
             self.devices[device["name"]] = dict(name=device["name"], site=device["site_id"], switch=device["switch_id"],
                 port=device["port"], threshold=device["failure_seconds"], since=None, reserved=False,
                 status="Pending", checks=checks, events=[])
+            mark = self.fingerprints[device["name"]] = fingerprint(device)
+            view = (resume or {}).get(mark, {}).get("view")
+            if view:
+                # Unchanged by the reload: keep its status, countdown and history on screen.
+                self.devices[device["name"]].update(status=view["status"], since=view["since"],
+                                                    reserved=view["reserved"], events=[tuple(e) for e in view["events"]])
+                for check, result in zip(checks, view["results"]):
+                    check["result"] = result
+
+    def snapshot(self):
+        """Countdowns and history per endpoint definition, for the process a settings reload starts."""
+        now, devices = time.monotonic(), {}
+        with self.lock:
+            for name, mark in self.fingerprints.items():
+                failed, healthy = self.timers.get(name, (None, None))
+                device = self.devices[name]
+                devices[mark] = dict(failed=None if failed is None else now - failed,
+                                     healthy=None if healthy is None else now - healthy,
+                                     view=dict(status=device["status"], since=device["since"], reserved=device["reserved"],
+                                               events=device["events"], results=[c["result"] for c in device["checks"]]))
+        return dict(saved_at=time.time(), devices=devices)
 
     def update(self, name, results, since, reserved, action):
         with self.lock:
@@ -58,7 +87,7 @@ class Dashboard:
                           status="Healthy" if all(r == "ok" for r in results) else "Failing")
 
     def serve(self, prefs, cfg, address=("0.0.0.0", 8080)):
-        from watch import validate_check, sample
+        from watch import endpoint_host, resolve_check, save_resume, validate_check, sample
         dashboard = self
         page = (ROOT / "dashboard.html").read_bytes()
 
@@ -195,12 +224,15 @@ class Dashboard:
                         self.reply(previous)
                         return
                     if self.path == "/api/grab":
-                        validate_check(payload)
+                        host = payload.pop("endpoint_host", None)
+                        if host is not None:
+                            host = endpoint_host(host)
+                        validate_check(payload, host=host)
                         if not prefs.grabs.acquire(blocking=False):
                             self.refuse(429, "Another test grab is running")
                             return
                         try:
-                            result = sample(payload, grab=True)
+                            result = sample(resolve_check(payload, host), grab=True)
                             try:
                                 response = json.loads(result)
                             except ValueError:
@@ -218,6 +250,10 @@ class Dashboard:
                                 raise Conflict("Settings are reloading")
                             prefs.save(payload, cfg, acme_root=settings.read()["root"])
                             dashboard.retired = True
+                            try:
+                                save_resume(Path(dbpath).with_name("resume.json"), dashboard.snapshot())
+                            except OSError:
+                                logging.exception("Could not keep countdowns across the settings reload")
                         # Replace the process after replying. Existing incident reservations survive.
                         threading.Timer(0.4, lambda: os.execv(sys.executable, [sys.executable, *sys.argv])).start()
                         if payload.get("section"):

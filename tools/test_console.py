@@ -68,8 +68,18 @@ with sync_playwright() as pw:
     page.get_by_role("button", name="Test grab").click()
     page.get_by_text("Test failed. Connection refused.", exact=False).wait_for()
     assert page.get_by_role("button", name="Use selected text").is_disabled()
+    # A DNS check asks the endpoint host a question; nothing listens on this port.
+    page.get_by_role("combobox", name="Protocol").select_option("dns")
+    page.get_by_label("Name to look up").fill("example.com")
+    assert page.get_by_label("Record type").input_value() == "A"
+    page.get_by_label("Service port").fill("1")
+    page.get_by_role("button", name="Test grab").click()
+    page.get_by_text("Test failed. Connection refused.", exact=False).wait_for()
     page.get_by_role("combobox", name="Protocol").select_option("http")
-    page.get_by_label("URL including optional port").fill("http://portwatch:8080/login")
+    # The endpoint's host is entered once; the check only names its port and path.
+    page.get_by_label("Host",exact=True).fill("portwatch")
+    page.get_by_label("Service port").fill("8080")
+    page.get_by_label("Path",exact=True).fill("/login")
     page.get_by_role("button", name="Test grab").click()
     page.get_by_text("HTTP 200 · Check passed").wait_for()
     page.locator(".sample").evaluate("""el => {
