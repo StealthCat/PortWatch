@@ -26,8 +26,8 @@ function button(text,fn,cls=""){const n=node("button",text);n.type="button";n.cl
 function field(parent,obj,key,label,opts={}){
  const wrap=node("label",label), input=node(opts.choices?"select":opts.multi?"textarea":"input");
  if(opts.choices)for(const value of opts.choices)input.add(new Option(value,value));
- if(opts.number)input.type="number";input.value=obj[key]??"";wrap.append(input);parent.append(wrap);
- input.oninput=()=>{obj[key]=opts.number?Number(input.value):opts.crlf?input.value.replace(/\r?\n/g,"\r\n"):input.value;if(!opts.local)changed();opts.onchange?.()};
+ if(opts.number)input.type="number";if(opts.placeholder)input.placeholder=opts.placeholder;input.value=obj[key]??"";wrap.append(input);parent.append(wrap);
+ input.oninput=()=>{if(opts.optional&&input.value==="")delete obj[key];else obj[key]=opts.number?Number(input.value):opts.crlf?input.value.replace(/\r?\n/g,"\r\n"):input.value;if(!opts.local)changed();opts.onchange?.()};
  return input;
 }
 async function request(path,body){
@@ -37,21 +37,37 @@ async function request(path,body){
  return response.status===204?null:response.json()
 }
 const guarded=fn=>async()=>{try{await fn()}catch(e){msg(e.message)}};
-function blankCheck(type="tcp"){return type==="tcp"?{type,host:"",port:22,timeout_seconds:5}:{type,url:"http://",status:200,timeout_seconds:5}}
-function endpoint(){return {name:"New endpoint",site_id:"",switch_id:"",port:0,interval_seconds:15,failure_seconds:180,recovery_seconds:120,check:[blankCheck()]}}
-function checkSummary(c){
- const where=c.type==="tcp"?(c.host||"no host")+":"+c.port:(c.url&&c.url!=="http://"?c.url:"no URL");
+function blankCheck(kind="tcp"){return kind==="tcp"?{type:"tcp",port:22,timeout_seconds:5}:{type:"http",scheme:kind,path:"/",status:200,timeout_seconds:5}}
+// One host per endpoint. Checks saved with their own address adopt it when they all agree; others keep theirs.
+function checkHost(c){if(c.type==="tcp")return c.host||"";try{return new URL(c.url).hostname.replace(/^\[|\]$/g,"")}catch{return ""}}
+function adoptHost(d){
+ if(d.host===undefined)d.host=d.check.map(checkHost).find(Boolean)||"";
+ for(const c of d.check){
+  if(!d.host||checkHost(c)!==d.host)continue;
+  if(c.type==="tcp")delete c.host;
+  else if(c.url){let u;try{u=new URL(c.url)}catch{continue}
+   if(u.username||u.password||u.hash)continue;
+   c.scheme=u.protocol.slice(0,-1);if(u.port)c.port=Number(u.port);c.path=u.pathname+u.search;delete c.url}
+ }
+}
+function endpoint(){return {name:"New endpoint",host:"",site_id:"",switch_id:"",port:0,interval_seconds:15,failure_seconds:180,recovery_seconds:120,check:[blankCheck()]}}
+function checkSummary(c,d){
+ const own=c.type==="tcp"?c.host:c.url;
+ const where=c.type==="tcp"?(own?own+":":"port ")+c.port:own||c.scheme.toUpperCase()+(c.port?" port "+c.port:"")+" "+(c.path||"/");
  const rule=c.match?c.match.mode+" match":c.contains?"contains text":c.type==="http"?"status "+c.status:c.send||c.wire?"send and connect":"connect only";
- return [c.type.toUpperCase(),where,rule].join(" · ");
+ return [c.type==="tcp"?"TCP":own?"HTTP":"",where,rule].filter(Boolean).join(" · ");
 }
 function addCheck(parent,d,c,i){
- const box=node("details"), title=node("summary",checkSummary(c)), grid=node("div");grid.className="grid";box.className="check";box.append(title,grid);parent.append(box);
+ const box=node("details"), title=node("summary",checkSummary(c,d)), grid=node("div");grid.className="grid";box.className="check";box.append(title,grid);parent.append(box);
  box.open=openChecks.get(d)===i;
  // One check is open at a time; the others collapse to their summary line.
  box.ontoggle=()=>{if(box.open){openChecks.set(d,i);for(const other of parent.querySelectorAll("details.check"))if(other!==box)other.open=false}else if(openChecks.get(d)===i)openChecks.set(d,-1)};
- box.addEventListener("input",()=>{title.textContent=checkSummary(c)});
- const kind={type:c.type};field(grid,kind,"type","Protocol",{choices:["tcp","http"],onchange:()=>{d.check[d.check.indexOf(c)]=blankCheck(kind.type);draw()}});
- if(c.type==="tcp"){field(grid,c,"host","Host");field(grid,c,"port","Service port",{number:true});const presets={
+ box.addEventListener("input",()=>{title.textContent=checkSummary(c,d)});
+ const kind={type:c.type==="tcp"?"tcp":c.scheme||(c.url?.startsWith("https")?"https":"http")};
+ field(grid,kind,"type","Protocol",{choices:["tcp","http","https"],onchange:()=>{
+  // Switching between HTTP and HTTPS keeps the check; other switches start a fresh one.
+  if(c.type==="http"&&c.scheme&&kind.type!=="tcp")c.scheme=kind.type;else d.check[d.check.indexOf(c)]=blankCheck(kind.type);draw()}});
+ if(c.type==="tcp"){if("host" in c)field(grid,c,"host","Host override");field(grid,c,"port","Service port",{number:true});const presets={
  "HTTP GET":[80,"GET / HTTP/1.0\r\nConnection: close\r\n\r\n"],
  "HTTP HEAD":[80,"HEAD / HTTP/1.0\r\nConnection: close\r\n\r\n"],
  "SSH identification":[22,"SSH-2.0-PortWatch\r\n"],"RDP negotiation":[3389,null],
@@ -62,7 +78,9 @@ function addCheck(parent,d,c,i){
  field(grid,choice,"preset","Send preset",{choices:["Custom",...Object.keys(presets)],onchange:()=>{
  const p=presets[choice.preset];delete c.wire;if(p){delete c.send;c.port=p[0];if(p[1]===null)c.wire="rdp-negotiate";else if(p[1])c.send=p[1]}draw()}});
  if(!c.wire)field(grid,c,"send","Send on connect (optional, lines end with CRLF)",{multi:true,crlf:true});else grid.append(node("small","Sends a binary RDP negotiation request without signing in."))}
- else{field(grid,c,"url","URL including optional port");field(grid,c,"status","Expected HTTP status",{number:true})}
+ else{if("url" in c)field(grid,c,"url","URL including optional port");
+  else{field(grid,c,"port","Service port",{number:true,optional:true,placeholder:c.scheme==="https"?"443":"80"});field(grid,c,"path","Path")}
+  field(grid,c,"status","Expected HTTP status",{number:true})}
  field(grid,c,"timeout_seconds","Timeout (seconds)",{number:true});
  const rule={mode:c.match?.mode||(c.contains?"some":"none"),patterns:c.match?.patterns.join("\n")||c.contains||""};
  const setRule=()=>{delete c.contains;delete c.match;if(rule.mode!=="none")c.match={mode:rule.mode,patterns:rule.patterns.split("\n").filter(Boolean)}};
@@ -75,7 +93,7 @@ function addCheck(parent,d,c,i){
    grab.disabled=true;use.disabled=true;preview.hidden=true;preview.textContent="";
    feedback.dataset.failed="false";feedback.textContent="Reading response…";
    try{
-     const response=await request("/api/grab",clean(c));
+     const response=await request("/api/grab",d.host.trim()?{...clean(c),endpoint_host:d.host.trim()}:clean(c));
      if(response.error)throw Error(response.error);
      preview.textContent=response.text;preview.hidden=!response.text;
      const parts=[];
@@ -163,7 +181,7 @@ function draw(){
  drawMenu();$("endpointMenu").hidden=!devices.length;
  if(!devices.length){const empty=node("p","No endpoints yet. Add one to monitor a device and the PoE port that powers it.");empty.className="empty-note";list.append(empty);return}
  const d=devices[selected],g=node("div");g.className="grid";list.append(g);
- field(g,d,"name","Endpoint name");
+ field(g,d,"name","Endpoint name");field(g,d,"host","Host",{placeholder:"camera.lan or 192.168.1.20"});
  const mapping=node("div");mapping.className="grid wide";g.append(mapping);mapping.render=()=>drawMapping(mapping,d);mapping.render();
  const timing=node("details"),summary=node("summary"),tg=node("div");timing.className="timing";tg.className="grid";timing.append(summary,tg);list.append(timing);
  const describe=()=>{summary.textContent="Timing · poll every "+d.interval_seconds+"s · cycle after "+d.failure_seconds+"s down · rearm after "+d.recovery_seconds+"s healthy"};
@@ -210,7 +228,7 @@ function keyMode(){
 }
 const loadSettings=guarded(async()=>{state=await request("/api/settings");$("base").value=state.config.api_base.replace(/^https:\/\/([^/]+)\/?$/,"$1");$("dry").value=String(state.config.dry_run);
  $("main").hidden=false;$("net").replaceChildren();for(const [key,label] of [["ipv4","IPv4 address"],["ipv6","IPv6 address"],["http","HTTP port"],["https","HTTPS port"]])field($("net"),state.network,key,label,{number:["http","https"].includes(key),local:true});
- $("caSource").value=state.controller_ca_source;showCA();keyMode();draw();openSection()});
+ state.config.device.forEach(adoptHost);$("caSource").value=state.controller_ca_source;showCA();keyMode();draw();openSection()});
 inventoryPoll();loadSettings();
 $("add").onclick=addEndpoint;
 $("list").addEventListener("input",drawMenu);
@@ -224,11 +242,12 @@ $("testController").onclick=guarded(async()=>{
 });
 $("save").onclick=guarded(async()=>{
  const section=activeTab, controller=section==="controller";
- const config=controller?{api_base:$("base").value.trim(),dry_run:$("dry").value==="true"}:{device:state.config.device.map(d=>({...d,check:d.check.map(clean)}))};
+ const config=controller?{api_base:$("base").value.trim(),dry_run:$("dry").value==="true"}:{device:state.config.device.map(d=>{const copy={...d,host:d.host.trim(),check:d.check.map(clean)};if(!copy.host)delete copy.host;return copy})};
  if(!controller){
    config.device.forEach((d,i)=>{
      const missing=!d.site_id?"site":!d.switch_id?"PoE switch":!d.port?"switch port":"";
      if(missing){selected=i;draw();throw Error("Choose a "+missing+" for "+(d.name||"this endpoint")+" before saving endpoints.")}
+     if(!d.host&&d.check.some(c=>!(c.type==="tcp"?c.host:c.url))){selected=i;draw();throw Error("Enter a host for "+(d.name||"this endpoint")+" before saving endpoints.")}
    });
  }
  if(!(controller?config.dry_run:state.config.dry_run)&&!confirm("Apply these settings with live PoE cycling enabled?"))return;

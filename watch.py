@@ -1,5 +1,6 @@
 """PortWatch service and bounded probe worker."""
 import concurrent.futures
+import hashlib
 import http.client
 import ipaddress
 import json
@@ -24,6 +25,7 @@ from urllib.parse import urlsplit
 
 LOG = logging.getLogger("portwatch")
 LIMIT = 1024 * 1024
+RESUME_WINDOW = 60  # Seconds a settings reload may take and still continue its countdowns.
 STARTUP_GRACE = 10  # Seconds allowed for a probe worker to start, beyond the probe's own timeout.
 
 
@@ -130,10 +132,12 @@ def validate(cfg):
     devices = [] if cfg.get("device") == [] else tables(cfg, "device", "configuration", "device")
     for number, d in enumerate(devices, 1):
         where = f"device {number}"
-        fields(d, "name site_id switch_id port interval_seconds failure_seconds recovery_seconds check")
+        fields(d, "name host site_id switch_id port interval_seconds failure_seconds recovery_seconds check")
         if not need(d, "name", str, where).strip():
             raise ValueError(f"{where}: name cannot be blank")
         where = f"device {d['name']!r}"
+        if "host" in d:
+            d["host"] = endpoint_host(need(d, "host", str, where), where)
         for key in ("site_id", "switch_id"):
             value = need(d, key, str, where)
             try:
@@ -150,24 +154,94 @@ def validate(cfg):
         ports.add(target)
         for index, c in enumerate(tables(d, "check", where, "device.check"), 1):
             at = f"{where} check {index}"
-            validate_check(c, at)
+            validate_check(c, at, d.get("host"))
     return cfg
 
 
-def validate_check(c, at="check"):
+def endpoint_host(value, where="endpoint"):
+    """The one address an endpoint's checks share: a hostname or IP literal, nothing else."""
+    host = value.strip() if isinstance(value, str) else ""
+    if not host or any(ch.isspace() or ch in "/@?#\\" for ch in host):
+        raise ValueError(f"{where}: enter a hostname or IP address for the host")
+    return host
+
+
+def check_url(c, host):
+    literal = f"[{host}]" if ":" in host and not host.startswith("[") else host
+    port = f":{c['port']}" if "port" in c else ""
+    return f"{c['scheme']}://{literal}{port}{c.get('path', '/')}"
+
+
+def resolve_check(c, host=None):
+    """Return the check a probe runs, with the endpoint host filled in where the check has none."""
+    c = dict(c)
+    if c.get("type") == "tcp":
+        c.setdefault("host", host)
+    elif c.get("type") == "http" and "url" not in c:
+        c["url"] = check_url(c, host)
+        for key in ("scheme", "port", "path"):
+            c.pop(key, None)
+    return c
+
+
+def fingerprint(d):
+    """Identify an endpoint by its whole definition, so any edit to it counts as a change."""
+    return hashlib.sha256(json.dumps(d, sort_keys=True).encode()).hexdigest()
+
+
+def save_resume(path, snapshot):
+    from tls_settings import atomic_write
+    atomic_write(path, json.dumps(snapshot), mode=0o600)
+
+
+def load_resume(path):
+    """Read, once, the countdowns a settings reload left behind. Stale or damaged files are ignored."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        path.unlink()
+        gap = time.time() - data["saved_at"]
+        if not 0 <= gap <= RESUME_WINDOW:
+            return {}
+        for entry in data["devices"].values():
+            for key in ("failed", "healthy"):
+                if entry[key] is not None:
+                    entry[key] += gap
+        return data["devices"]
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return {}
+
+
+def validate_check(c, at="check", host=None):
     if not isinstance(c, dict):
         raise ValueError("Expected check object")
     positive(need(c, "timeout_seconds", int, at), "timeout_seconds", 300)
     kind = need(c, "type", str, at)
     if kind == "http":
-        fields(c, "type timeout_seconds url status contains match")
-        url(need(c, "url", str, at), {"http", "https"})
+        fields(c, "type timeout_seconds url scheme port path status contains match")
+        if "url" in c:
+            if {"scheme", "port", "path"} & c.keys():
+                raise ValueError(f"{at}: use either url or scheme, port and path")
+            url(need(c, "url", str, at), {"http", "https"})
+        else:
+            if not host:
+                raise ValueError(f"{at}: set the endpoint host or give the check a url")
+            if need(c, "scheme", str, at) not in ("http", "https"):
+                raise ValueError(f"{at}: scheme must be http or https")
+            if "port" in c:
+                positive(need(c, "port", int, at), "HTTP port", 65535)
+            path = c.get("path", "/")
+            if not isinstance(path, str) or not path.startswith("/") or "#" in path or any(ch.isspace() for ch in path):
+                raise ValueError(f"{at}: path must start with / and contain no spaces")
+            url(check_url(c, host), {"http", "https"})
         if not 100 <= need(c, "status", int, at) <= 599:
             raise ValueError("invalid HTTP status")
     elif kind == "tcp":
         fields(c, "type timeout_seconds host port send wire contains match")
         positive(need(c, "port", int, at), "TCP port", 65535)
-        if not need(c, "host", str, at).strip():
+        if "host" in c:
+            if not need(c, "host", str, at).strip():
+                raise ValueError("missing TCP host")
+        elif not host:
             raise ValueError("missing TCP host")
     else:
         raise ValueError("unknown check type")
@@ -372,13 +446,14 @@ def cycle(target, token, opener=None):
         return response.status
 
 
-def monitor(cfg, d, dbpath, token, dashboard=None):
+def monitor(cfg, d, dbpath, token, dashboard=None, resume=None):
     with closing(sqlite3.connect(dbpath, timeout=30)) as db:
-        run_device(cfg, d, db, token, dashboard)
+        run_device(cfg, d, db, token, dashboard, resume)
 
 
-def run_device(cfg, d, db, token, dashboard=None):
+def run_device(cfg, d, db, token, dashboard=None, resume=None):
     name = d["name"]
+    checks = [resolve_check(c, d.get("host")) for c in d["check"]]
     routes = controller_routes(cfg["api_base"])
     suffix = (f"/sites/{d['site_id']}/devices/"
               f"{d['switch_id']}/interfaces/ports/{d['port']}/actions")
@@ -386,10 +461,14 @@ def run_device(cfg, d, db, token, dashboard=None):
     mode = "dry" if cfg["dry_run"] else "live"
     failed = healthy = previous = None
     waiting = False
+    if resume:
+        # A settings reload that left this endpoint untouched continues its countdowns.
+        failed, healthy = (None if resume.get(key) is None else time.monotonic() - resume[key]
+                           for key in ("failed", "healthy"))
     reserved = bool(db.execute("SELECT 1 FROM incidents WHERE target=? AND mode=?", (target, mode)).fetchone())
     while True:
         action = None
-        results = [sample(c) for c in d["check"]]
+        results = [sample(c) for c in checks]
         with dashboard.actions if dashboard else nullcontext():
             if dashboard and dashboard.retired:
                 dashboard.shutdown.wait()
@@ -452,6 +531,7 @@ def run_device(cfg, d, db, token, dashboard=None):
             if dashboard:
                 since = None if failed is None else time.time() - (time.monotonic() - failed)
                 dashboard.update(name, results, since, reserved, action)
+                dashboard.timers[name] = (failed, healthy)
                 try:
                     dashboard.integrations.observe(target, name, all(r == "ok" for r in results),
                                                    bool(action and action.startswith("Controller accepted PoE cycle")))
@@ -486,11 +566,12 @@ def main():
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     LOG.info("Starting %d device(s), dry_run=%s", len(cfg["device"]), cfg["dry_run"])
     pool = concurrent.futures.ThreadPoolExecutor(max_workers=max(1, len(cfg["device"])))
-    dashboard = Dashboard(cfg)
+    resume = load_resume(Path(dbpath).with_name("resume.json"))
+    dashboard = Dashboard(cfg, resume)
     dashboard.serve(prefs, cfg)
     if not cfg["device"]:
         threading.Event().wait()
-    jobs = [pool.submit(monitor, cfg, d, dbpath, token, dashboard) for d in cfg["device"]]
+    jobs = [pool.submit(monitor, cfg, d, dbpath, token, dashboard, resume.get(fingerprint(d))) for d in cfg["device"]]
     done, _ = concurrent.futures.wait(jobs, return_when=concurrent.futures.FIRST_COMPLETED)
     try:
         next(iter(done)).result()
