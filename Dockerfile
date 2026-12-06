@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-FROM python:3.13-alpine
+FROM python:3.15-alpine
 
 LABEL org.opencontainers.image.title="PortWatch" \
       org.opencontainers.image.description="PoE watchdog for UniFi switch ports" \
