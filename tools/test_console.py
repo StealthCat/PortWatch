@@ -47,7 +47,7 @@ with sync_playwright() as pw:
     page.locator("#health").filter(has_text="Connection refused").wait_for()
     page.get_by_role("button", name="Test connection").click()
     page.wait_for_function("!document.getElementById('testController').disabled")
-    persisted = page.request.get(base+"/api/settings").json()
+    persisted = page.request.get(root+"/api/settings").json()
     assert persisted["has_key"] and persisted["config"]["device"] == []
     assert persisted["config"]["api_base"] == "https://localhost:1"
     page.get_by_role("button", name="Endpoints", exact=True).click()
@@ -56,17 +56,39 @@ with sync_playwright() as pw:
     page.get_by_role("button", name="Test grab").click()
     page.get_by_text("Test failed. Connection refused.", exact=False).wait_for()
     assert page.get_by_role("button", name="Use selected text").is_disabled()
+    page.get_by_label("Protocol", exact=True).select_option("http")
+    page.get_by_label("URL including optional port").fill("http://portwatch:8080/login")
+    page.get_by_role("button", name="Test grab").click()
+    page.get_by_text("HTTP 200 · Check passed").wait_for()
+    page.locator(".sample").evaluate("""el => {
+        const text = el.firstChild;
+        const start = text.textContent.indexOf("PortWatch");
+        const range = new Range();
+        range.setStart(text,start); range.setEnd(text,start+9);
+        const selection = getSelection();
+        selection.removeAllRanges(); selection.addRange(range);
+    }""")
+    page.get_by_role("button", name="Use selected text").click()
+    assert page.get_by_label("Response match").input_value() == "some"
+    assert page.get_by_label("Patterns (one per line, or one regex)").input_value() == "PortWatch"
     page.once("dialog", lambda dialog: dialog.accept())
     page.goto(base+"/")
     for name,path in [("overview","/"),("settings","/settings"),("accounts","/settings/accounts"),("certificates","/settings/tls"),("login","/login")]:
         for width in [1440,390]:
             page.set_viewport_size(dict(width=width,height=900))
             page.goto(base+path)
+            if path=="/":
+                page.get_by_role("link",name="Add an endpoint").wait_for()
+                assert page.locator("#endpointNav").is_hidden()
+                assert page.locator("header").evaluate("el => getComputedStyle(el).display") == "flex"
+                assert page.locator("header").evaluate("el => getComputedStyle(el).backgroundColor") == "rgba(0, 0, 0, 0)"
             if path=="/settings":
                 page.get_by_role("button",name="Add endpoint").wait_for()
             if path=="/settings/tls":
                 page.get_by_label("Certificate source").select_option("uploaded")
                 page.get_by_label("Unencrypted private key").wait_for()
+                assert page.get_by_role("heading", name="Currently active").is_visible()
+                assert page.get_by_text("Unsaved changes").is_visible()
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"),name
             page.screenshot(path=str(out/f"{name}-{width}.png"),full_page=True)
     browser.close()
