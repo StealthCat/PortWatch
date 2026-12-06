@@ -7,6 +7,26 @@ import watch
 
 
 class SettingsTests(unittest.TestCase):
+    def test_save_and_remove_one_endpoint(self):
+        cfg = watch.config(Path(__file__).with_name("fixtures") / "monitor.toml")
+        first = cfg["device"][0]
+        second = dict(first, name="Second", port=8)
+        with tempfile.TemporaryDirectory() as tmp:
+            prefs = management.Preferences(Path(tmp) / "preferences.json")
+            def edit(original, device, revision):
+                prefs.save(dict(section="endpoint", config=dict(original_name=original, device=device),
+                                revision=revision), cfg)
+            edit(None, second, 0)
+            renamed = dict(first, name="Renamed")
+            edit(first["name"], renamed, 1)
+            self.assertEqual(prefs.data["config"]["device"], [renamed, second])
+            with self.assertRaises(management.Conflict):
+                edit("Second", None, 1)
+            with self.assertRaises(ValueError):
+                edit("Renamed", dict(renamed, port=8), 2)
+            edit("Renamed", None, 2)
+            self.assertEqual(management.Preferences(prefs.path).data["config"]["device"], [second])
+
     def test_saves_empty_and_rejects_stale_draft(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "settings.json"

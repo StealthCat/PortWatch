@@ -57,13 +57,33 @@ class Preferences:
             if section is None:
                 cfg = validate(payload.get("config"))
             else:
-                allowed = {"controller": {"api_base", "dry_run"}, "endpoints": {"device"}}
+                allowed = {"controller": {"api_base", "dry_run"}, "endpoints": {"device"},
+                           "endpoint": {"original_name", "device"}}
                 changes = payload.get("config")
                 if section not in allowed or not isinstance(changes, dict) or changes.keys() != allowed[section]:
                     raise ValueError("Invalid settings section")
                 if section != "controller" and "key" in payload:
                     raise ValueError("Only controller settings can change the API key")
-                cfg = validate({**self.data.get("config", current), **changes})
+                latest = self.data.get("config", current)
+                if section == "endpoint":
+                    original, device = changes["original_name"], changes["device"]
+                    devices = list(latest["device"])
+                    if device is not None and not isinstance(device, dict):
+                        raise ValueError("Expected an endpoint")
+                    if original is None:
+                        if device is None:
+                            raise ValueError("Choose an endpoint to save")
+                        devices.append(device)
+                    else:
+                        index = next((i for i, d in enumerate(devices) if d["name"] == original), None)
+                        if index is None:
+                            raise Conflict("The saved endpoint has changed. Reload settings.")
+                        if device is None:
+                            devices.pop(index)
+                        else:
+                            devices[index] = device
+                    changes = {"device": devices}
+                cfg = validate({**latest, **changes})
             updated = dict(self.data, config=cfg, revision=self.data.get("revision", 0) + 1)
             updated.pop("admin", None)
             if "controller_ca" in payload:

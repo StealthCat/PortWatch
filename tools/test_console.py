@@ -47,7 +47,7 @@ with sync_playwright() as pw:
     assert page.get_by_label("Endpoint name").input_value() == "Unfinished camera"
     assert not enabled.is_checked()
     enabled.check()
-    page.get_by_role("button", name="Save endpoints").click()
+    page.get_by_role("button", name="Save",exact=True).click()
     page.get_by_text("Choose a site for Unfinished camera", exact=False).wait_for()
     # Wait for the service to finish its post-save restart before the next write.
     page.get_by_role("button", name="UniFi & monitoring").click()
@@ -148,7 +148,17 @@ with sync_playwright() as pw:
                         interval_seconds=15,failure_seconds=180,recovery_seconds=120,check=[])
     device_names = ["Rack 10","rack 2","Alpha"]
     editor = dict(persisted, config=dict(persisted["config"], device=[dict(endpoint_cfg,name=n) for n in device_names]))
-    page.route("**/api/settings",lambda route: route.fulfill(json=editor))
+    writes = []
+    def editor_api(route):
+        if route.request.method == "GET":
+            route.fulfill(json=editor)
+        else:
+            writes.append(route.request.post_data_json)
+            if len(writes)==1:
+                route.fulfill(status=409,content_type="text/html",body="<p>Settings changed. Reload settings before saving.</p>")
+            else:
+                route.fulfill(json={"revision":editor["revision"]+1})
+    page.route("**/api/settings",editor_api)
     page.route("**/api/inventory",lambda route: route.fulfill(json=inventory))
     page.goto(base+"/settings")
     name = page.get_by_label("Endpoint name")
@@ -173,7 +183,23 @@ with sync_playwright() as pw:
     name.fill("Aardvark")
     assert menu_names()==["Aardvark","Alpha","Beta","rack 2"]
     assert name.input_value()=="Aardvark"
-    page.once("dialog", lambda dialog: dialog.accept())
+    page.get_by_role("button",name="Beta",exact=False).click()
+    save = page.get_by_role("button",name="Save",exact=True)
+    save.click()
+    notice=page.locator("#message")
+    notice.get_by_text("Settings changed.",exact=False).wait_for()
+    assert notice.get_attribute("data-kind")=="error" and save.is_visible()
+    save.click()
+    notice.get_by_text("Beta saved.",exact=True).wait_for()
+    assert not save.is_visible() and writes[-1]["section"]=="endpoint"
+    assert writes[-1]["config"]["original_name"]=="Rack 10"
+    assert writes[-1]["config"]["device"]["name"]=="Beta"
+    assert notice.evaluate("n => !!(n.compareDocumentPosition(document.querySelector('#endpoints')) & Node.DOCUMENT_POSITION_FOLLOWING)")
+    page.get_by_role("button",name="Aardvark",exact=False).click()
+    assert name.input_value()=="Aardvark" and save.is_visible()
+    page.once("dialog",lambda dialog:dialog.accept())
+    page.get_by_role("button",name="Discard draft").click()
+    assert menu_names()==["Alpha","Beta","rack 2"] and len(writes)==2
     # Exercise live dashboard transitions using local browser fixtures only.
     checks = [dict(name="TCP :22",label="TCP 22",expected="Connected",result="ok"),
               dict(name="DNS A resolver.example.test",label="DNS A",expected="Answered",result="timeout"),

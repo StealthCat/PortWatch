@@ -1,4 +1,5 @@
-<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Settings · PortWatch</title><link rel="stylesheet" href="/console.css"><body class="settings"><header><a class="brand" href="/" aria-label="PortWatch dashboard"><i aria-hidden="true"></i>Port<span>Watch</span></a><a class="back" href="/">← Overview</a></header><main hidden id="main"><h1>Settings</h1><nav aria-label="Settings"><button data-tab="endpoints">Endpoints</button><button data-tab="controller">UniFi & monitoring</button><button data-tab="network">Network</button><a href="/settings/accounts">Users & notifications</a><a href="/settings/tls">Certificates</a></nav>
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Settings · PortWatch</title><link rel="stylesheet" href="/console.css"><body class="settings"><header><a class="brand" href="/" aria-label="PortWatch dashboard"><i aria-hidden="true"></i>Port<span>Watch</span></a><a class="back" href="/">← Overview</a></header><main hidden id="main"><h1>Settings</h1><nav class="settings-tabs" aria-label="Settings"><button data-tab="endpoints">Endpoints</button><button data-tab="controller">UniFi & monitoring</button><button data-tab="network">Network</button><a href="/settings/accounts">Users & notifications</a><a href="/settings/tls">Certificates</a></nav>
+<p class="settings-notice" id="message" role="status" aria-live="polite" aria-atomic="true"></p>
 <section id="endpoints"><div class="row"><h2>Endpoints</h2><button id="add">Add endpoint</button></div><small id="invStatus" role="status"></small> <a id="inventoryLink" href="#controller">Controller settings</a><div class="endpoint-layout"><div id="endpointMenu" class="endpoint-menu" role="navigation" aria-label="Endpoints"></div><div id="list"></div></div></section>
 <section id="controller" hidden><h2>UniFi & monitoring</h2><div class="grid"><label class="wide">Controller IP or hostname<input id="base" placeholder="unifi.home.arpa" spellcheck="false" autocapitalize="none"><small>API paths are detected automatically. Add a port if needed.</small></label>
 <label>Operating mode<select id="dry"><option value="true">Dry run</option><option value="false">Live PoE cycling</option></select></label>
@@ -8,19 +9,43 @@
 <label id="caRow" class="wide" hidden>Controller CA certificate (PEM)<input id="caFile" type="file" accept=".pem,.crt,.cer"><small id="caFileHint"></small></label>
 </div><h3>Saved controller connection</h3><p id="health" role="status">Checking controller status…</p><button id="testController">Test connection</button><small id="testHint"></small></section>
 <section id="network" hidden><h2>Docker host bindings</h2><div class="grid" id="net"></div><p>Download the configured override to the deployment directory, then run <code>docker compose up -d</code> to recreate the published ports. Leave IPv6 blank for IPv4 only.</p><button id="export">Download compose.override.yaml</button></section>
-<div class="row" id="actions"><button class="primary" id="save">Save endpoints</button><small id="dirty"></small></div></main>
-<p role="status" id="message"></p>
+<div class="row" id="actions"><button class="primary" id="save">Save controller settings</button><small id="dirty"></small></div></main>
+
 <script>
-const $=id=>document.getElementById(id), msg=s=>{$("message").textContent=s};
+const $=id=>document.getElementById(id);
+function msg(text,kind="success"){
+ const banner=$("message");banner.dataset.kind=kind;banner.textContent=text;
+ if(text)$("main").hidden=false;
+}
 let state, activeTab="endpoints", testingSince;
-const drafts=new Set();
+const drafts=new Set(), saved=new WeakMap();
+function endpointConfig(d){
+ const config={...d,host:d.host.trim(),check:d.check.map(clean)};
+ if(!config.host)delete config.host;
+ return config;
+}
+function draftSignature(d){
+ const config=endpointConfig(d);
+ if(config.enabled===true)delete config.enabled;
+ for(const check of config.check)if(check.type==="dns"&&check.record==="A")delete check.record;
+ return JSON.stringify(config);
+}
+function remember(d){saved.set(d,{name:d.name,baseline:draftSignature(d)})}
+function isDirty(d){return saved.get(d)?.baseline!==draftSignature(d)}
+function pendingEndpoints(){return state?.config.device.some(isDirty)}
+
 function syncActions(){
  $("dirty").textContent=drafts.has(activeTab)?"Unsaved changes":"";
- $("save").textContent=activeTab==="controller"?"Save controller settings":"Save endpoints";
+ const save=$("saveEndpoint");
+ if(save&&state.config.device[selected])save.hidden=!isDirty(state.config.device[selected]);
  $("testController").disabled=drafts.has("controller")||testingSince!==undefined||!state?.has_key||!state.config.api_base;
  $("testHint").textContent=drafts.has("controller")?" Save changes to test this connection.":testingSince!==undefined?" Check requested…":"";
 }
-function changed(section="endpoints"){drafts.add(section);syncActions()}
+function changed(section="endpoints"){
+ if(section==="controller")drafts.add(section);
+ if($("message").textContent)msg("");
+ syncActions();
+}
 function node(tag,text){const n=document.createElement(tag);if(text!==undefined)n.textContent=text;return n}
 function button(text,fn,cls=""){const n=node("button",text);n.type="button";n.className=cls;n.onclick=fn;return n}
 function field(parent,obj,key,label,opts={}){
@@ -36,7 +61,7 @@ async function request(path,body){
  if(!response.ok){const doc=new DOMParser().parseFromString(await response.text(),"text/html");throw Error(doc.querySelector("p")?.textContent||"Request failed")}
  return response.status===204?null:response.json()
 }
-const guarded=fn=>async()=>{try{await fn()}catch(e){msg(e.message)}};
+const guarded=fn=>async()=>{try{await fn()}catch(e){msg(e.message,"error")}};
 function blankCheck(kind="tcp"){return kind==="dns"?{type:"dns",name:"",record:"A",timeout_seconds:5}:kind==="tcp"?{type:"tcp",port:22,timeout_seconds:5}:{type:"http",scheme:kind,path:"/",status:200,timeout_seconds:5}}
 // One host per endpoint. Checks saved with their own address adopt it when they all agree; others keep theirs.
 function checkHost(c){if(c.type!=="http")return c.host||"";try{return new URL(c.url).hostname.replace(/^\[|\]$/g,"")}catch{return ""}}
@@ -224,14 +249,18 @@ function drawMenu(){
   const meta=node("small",(d.enabled===false?"Monitor only · ":"")+(where||"Needs a switch port")+" · "+d.check.length+(d.check.length===1?" check":" checks"));
   if(!where)meta.className="todo";
   item.append(node("strong",d.name||"Unnamed endpoint"),meta);
-  item.onclick=()=>{selected=i;draw()};menu.append(item)});
+  if(isDirty(d)){const flag=node("small",saved.has(d)?"Unsaved changes":"New endpoint");flag.className="draft-flag";item.append(flag)}
+  item.onclick=()=>{selected=i;msg("");draw()};menu.append(item)});
 }
 function draw(){
  const devices=state.config.device,list=$("list");list.replaceChildren();
  drawMenu();$("endpointMenu").hidden=!devices.length;
  if(!devices.length){const empty=node("p","No endpoints yet. Add one to monitor a device and the PoE port that powers it.");empty.className="empty-note";list.append(empty);return}
- const d=devices[selected],g=node("div");g.className="grid";list.append(g);
- field(g,d,"name","Endpoint name");field(g,d,"host","Host",{placeholder:"camera.lan or 192.168.1.20"});
+ const d=devices[selected],g=node("div"),heading=node("div");g.className="grid";heading.className="endpoint-editor-heading";
+ const save=button("Save",guarded(()=>saveEndpoint(d)),"primary");save.id="saveEndpoint";save.hidden=!isDirty(d);
+ const title=node("h3",d.name||"Unnamed endpoint");title.id="editorTitle";
+ heading.append(title,save);list.append(heading,g);
+ field(g,d,"name","Endpoint name",{onchange:()=>{title.textContent=d.name||"Unnamed endpoint"}});field(g,d,"host","Host",{placeholder:"camera.lan or 192.168.1.20"});
  const enabledLabel=node("label"),enabled=node("input");enabled.type="checkbox";enabled.checked=d.enabled!==false;
  enabled.onchange=()=>{d.enabled=enabled.checked;changed();drawMenu()};
  enabledLabel.append(enabled,"Allow automatic PoE resets");g.append(enabledLabel);
@@ -247,14 +276,14 @@ function draw(){
  row.append(button("Duplicate endpoint",()=>{
    // Keep the site and switch; the copy needs its own port and name.
    const copy=structuredClone(d);copy.name=d.name+" copy";copy.port=0;devices.splice(selected+1,0,copy);selected++;changed();draw();focusName()}),
-  button("Remove endpoint",()=>{if(confirm("Remove "+d.name+" when you save?")){devices.splice(selected,1);changed();draw()}},"remove"));
+  button(saved.has(d)?"Remove endpoint":"Discard draft",guarded(()=>saveEndpoint(d,true)),"remove"));
  list.append(row);
 }
 function focusName(){const input=$("list").querySelector("input");input.focus();input.select()}
 function tab(id){
  activeTab=id;
  for(const n of document.querySelectorAll("[data-tab]")){const active=n.dataset.tab===id;$(n.dataset.tab).hidden=!active;n.setAttribute("aria-current",active)}
- $("actions").hidden=id==="network";msg("");syncActions();
+ $("actions").hidden=id!=="controller";msg("");syncActions();
 }
 function addEndpoint(){
  state.config.device.push(endpoint());selected=state.config.device.length-1;changed();draw();focusName();
@@ -281,10 +310,10 @@ function keyMode(){
 }
 const loadSettings=guarded(async()=>{state=await request("/api/settings");$("base").value=state.config.api_base.replace(/^https:\/\/([^/]+)\/?$/,"$1");$("dry").value=String(state.config.dry_run);
  $("main").hidden=false;$("net").replaceChildren();for(const [key,label] of [["ipv4","IPv4 address"],["ipv6","IPv6 address"],["http","HTTP port"],["https","HTTPS port"]])field($("net"),state.network,key,label,{number:["http","https"].includes(key),local:true});
- state.config.device.forEach(adoptHost);$("caSource").value=state.controller_ca_source;showCA();keyMode();draw();openSection()});
+ state.config.device.forEach(d=>{adoptHost(d);remember(d)});$("caSource").value=state.controller_ca_source;showCA();keyMode();draw();openSection()});
 inventoryPoll();loadSettings();
 $("add").onclick=addEndpoint;
-$("list").addEventListener("input",drawMenu);
+$("list").addEventListener("input",()=>{drawMenu();syncActions()});
 $("controller").oninput=()=>changed("controller");
 $("keyMode").onchange=keyMode;
 $("caSource").onchange=showCA;
@@ -293,48 +322,58 @@ $("testController").onclick=guarded(async()=>{
  try{const previous=await request("/api/controller/test",{});testingSince=previous.checked;syncActions()}
  catch(e){testingSince=undefined;syncActions();throw e}
 });
-$("save").onclick=guarded(async()=>{
- const section=activeTab, controller=section==="controller";
- const config=controller?{api_base:$("base").value.trim(),dry_run:$("dry").value==="true"}:{device:state.config.device.map(d=>{const copy={...d,host:d.host.trim(),check:d.check.map(clean)};if(!copy.host)delete copy.host;return copy})};
- if(!controller){
-   config.device.forEach((d,i)=>{
-     const missing=!d.site_id?"site":!d.switch_id?"PoE switch":!d.port?"switch port":"";
-     if(missing){selected=i;draw();throw Error("Choose a "+missing+" for "+(d.name||"this endpoint")+" before saving endpoints.")}
-     if(!d.host&&d.check.some(c=>!(c.type==="http"?c.url:c.host))){selected=i;draw();throw Error("Enter a host for "+(d.name||"this endpoint")+" before saving endpoints.")}
-   });
+async function saveEndpoint(d,remove=false){
+ const original=saved.get(d)?.name??null;
+ if(remove){
+   if(!confirm(original===null?"Discard this unsaved endpoint?":"Remove "+original+" from monitoring?"))return;
+ }else{
+   if(!d.name.trim())throw Error("Enter an endpoint name.");
+   const missing=!d.site_id?"site":!d.switch_id?"PoE switch":!d.port?"switch port":"";
+   if(missing)throw Error("Choose a "+missing+" for "+d.name+".");
+   if(!d.host.trim()&&d.check.some(c=>!(c.type==="http"?c.url:c.host)))throw Error("Enter a host for "+d.name+".");
+   if(!state.config.dry_run&&!confirm("Save "+d.name+" with live PoE cycling enabled?"))return;
  }
- if(!(controller?config.dry_run:state.config.dry_run)&&!confirm("Apply these settings with live PoE cycling enabled?"))return;
- const payload={revision:state.revision,section,config};
- if(controller && $("keyMode").value==="Replace"){
+ $("main").inert=true;
+ try{
+   if(!remove||original!==null){
+     const result=await request("/api/settings",{revision:state.revision,section:"endpoint",
+       config:{original_name:original,device:remove?null:endpointConfig(d)}});
+     state.revision=result.revision;
+   }
+   if(remove)state.config.device.splice(state.config.device.indexOf(d),1);else remember(d);
+   draw();syncActions();
+   msg(remove?(original===null?"Draft discarded.":original+" removed."):d.name+" saved.");
+ }finally{$("main").inert=false}
+}
+$("save").onclick=guarded(async()=>{
+ const config={api_base:$("base").value.trim(),dry_run:$("dry").value==="true"};
+ if(!config.dry_run&&!confirm("Apply controller settings with live PoE cycling enabled?"))return;
+ const payload={revision:state.revision,section:"controller",config};
+ if($("keyMode").value==="Replace"){
    if(!$("key").value){$("key").focus();throw Error("Enter a replacement API key.")}
    payload.key=$("key").value;
  }
- if(controller && $("keyMode").value==="Clear")payload.key="";
+ if($("keyMode").value==="Clear")payload.key="";
  $("main").inert=true;
  try{
-   if(controller){
-     const source=$("caSource").value;
-     payload.controller_ca={source};
-     if(source==="upload"){
-       const file=$("caFile").files[0];
-       if(file && file.size>250000)throw Error("Choose a PEM file up to 250 KB.");
-       if(file)payload.controller_ca.pem=await file.text();
-       else if(state.controller_ca_source!=="upload")throw Error("Choose a controller CA certificate.");
-     }
+   const source=$("caSource").value;
+   payload.controller_ca={source};
+   if(source==="upload"){
+     const file=$("caFile").files[0];
+     if(file && file.size>250000)throw Error("Choose a PEM file up to 250 KB.");
+     if(file)payload.controller_ca.pem=await file.text();
+     else if(state.controller_ca_source!=="upload")throw Error("Choose a controller CA certificate.");
    }
    const result=await request("/api/settings",payload);
-   state.revision=result.revision;
-   if(controller){
-     Object.assign(state.config,config);
-     state.controller_ca_source=payload.controller_ca.source;$("caFile").value="";showCA();
-     if("key" in payload)state.has_key=Boolean(payload.key);
-     $("keyMode").value="Keep existing";keyMode();
-     testingSince=undefined;$("health").textContent="Checking saved controller settings…";
-   }
-   drafts.delete(section);syncActions();
-   msg((controller?"Controller settings":"Endpoints")+" saved."+(drafts.size?" The other section still has unsaved changes.":""));
+   state.revision=result.revision;Object.assign(state.config,config);
+   state.controller_ca_source=source;$("caFile").value="";showCA();
+   if("key" in payload)state.has_key=Boolean(payload.key);
+   $("keyMode").value="Keep existing";keyMode();
+   testingSince=undefined;$("health").textContent="Checking saved controller settings…";
+   drafts.delete("controller");syncActions();
+   msg("Controller settings saved."+(pendingEndpoints()?" Endpoint edits are still unsaved.":""));
  }finally{$("main").inert=false}
 });
 $("export").onclick=guarded(async()=>{const r=await request("/api/network",state.network);const link=node("a");link.download="compose.override.yaml";link.href=URL.createObjectURL(new Blob([r.override]));link.click();setTimeout(()=>URL.revokeObjectURL(link.href),1000)});
-window.addEventListener("beforeunload",e=>{if(drafts.size){e.preventDefault();e.returnValue=""}});
+window.addEventListener("beforeunload",e=>{if(drafts.size||pendingEndpoints()){e.preventDefault();e.returnValue=""}});
 </script></html>
