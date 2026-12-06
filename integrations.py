@@ -7,9 +7,9 @@ import threading
 import time
 from contextlib import closing
 from urllib.error import HTTPError
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 from urllib.request import Request
-from inventory import Inventory
+from inventory import Inventory, api_problem
 from watch import client, controller_routes
 
 QUEUE_LIMIT = 200  # Pending alerts kept while delivery is failing.
@@ -20,6 +20,7 @@ class Integrations:
     def __init__(self,path,base,key):
         self.path,self.base,self.key = path,base,key
         self.health = dict(state="Checking" if key and base else "Unconfigured", checked=None)
+        self.check_requested = threading.Event()
         self.routes = controller_routes(base)
         self.resolved = self.routes[0] if len(self.routes)==1 else ""
         self.inventory = Inventory(self.resolved,key)
@@ -78,9 +79,15 @@ class Integrations:
                 db.execute("DELETE FROM push_queue WHERE id<=(SELECT max(id) FROM push_queue)-?",(QUEUE_LIMIT,))
             db.execute("INSERT OR REPLACE INTO alert_state VALUES(?,?,?)",(endpoint,not healthy,deadline))
 
+    def request_check(self):
+        if self.key and self.base:
+            self.check_requested.set()
+
     def heartbeat(self):
         if self.key and self.base:
             state="Down"
+            reasons = []
+            attempts = []
             candidates = dict.fromkeys([self.resolved, *self.routes])
             for route in filter(None, candidates):
                 try:
@@ -91,9 +98,21 @@ class Integrations:
                         self.resolved = self.inventory.base = route
                         state="Up"
                         break
-                except (OSError, ValueError, http.client.HTTPException):
-                    continue
-            self.health=dict(state=state,checked=time.time())
+                    reason = "Unexpected response from the UniFi API."
+                except (OSError, ValueError, http.client.HTTPException) as exc:
+                    reason = api_problem(exc)
+                parts = urlsplit(route)
+                api_path = parts.path if parts.path in ("/integration/v1", "/proxy/network/integration/v1") else " (configured API path)"
+                attempts.append(f"{parts.netloc}{api_path}: {reason}")
+                reasons.append(reason)
+            if state == "Down":
+                logging.warning("UniFi API discovery failed. %s", " | ".join(attempts))
+            elif self.health["state"] != "Up":
+                logging.info("UniFi API discovery succeeded for %s.", urlsplit(self.resolved).netloc)
+            self.health=dict(state=state, checked=time.time(),
+                             detail="" if state=="Up" else " ".join(dict.fromkeys(reasons)))
+        else:
+            self.health=dict(state="Unconfigured", checked=None, detail="Save a controller address and API key.")
 
     def deliver(self):
         with closing(self.db()) as db,db:
@@ -132,10 +151,19 @@ class Integrations:
                 time.sleep(interval)
         def refresh_controller():
             self.heartbeat()
-            if self.resolved:
+            if self.health["state"] == "Up":
                 self.inventory.poll()
             elif self.key and self.base:
-                self.inventory.snapshot=dict(self.inventory.snapshot,status="Waiting for UniFi API discovery")
+                self.inventory.snapshot=dict(self.inventory.snapshot,status="Controller discovery failed. "+self.health["detail"])
 
-        for fn,interval in [(refresh_controller,60),(self.deliver,2)]:
-            threading.Thread(target=loop,args=(fn,interval),daemon=True).start()
+        def controller_loop():
+            while True:
+                self.check_requested.clear()
+                try:
+                    refresh_controller()
+                except Exception:
+                    logging.exception("Controller check failed")
+                self.check_requested.wait(60)
+
+        threading.Thread(target=controller_loop,daemon=True).start()
+        threading.Thread(target=loop,args=(self.deliver,2),daemon=True).start()

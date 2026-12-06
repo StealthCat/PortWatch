@@ -38,6 +38,22 @@ class SettingsTests(unittest.TestCase):
                 self.assertEqual("key" in loaded.data, stored is not None)
 
 
+    def test_scoped_saves_merge_persisted_config_and_reject_invalid_endpoint(self):
+        current = dict(api_base="", dry_run=True, device=[])
+        with tempfile.TemporaryDirectory() as tmp:
+            prefs = management.Preferences(Path(tmp)/"prefs")
+            controller = dict(api_base="controller.test", dry_run=True)
+            prefs.save(dict(section="controller", config=controller, key="first", revision=0), current)
+            with self.assertRaises(ValueError):
+                prefs.save(dict(section="endpoints", config={"device":[{"name":"unfinished"}]}, revision=1), current)
+            prefs.save(dict(section="endpoints", config={"device":[]}, revision=1), current)
+            self.assertEqual(prefs.data["config"]["api_base"], "https://controller.test")
+            self.assertEqual(prefs.data["key"], "first")
+            with self.assertRaises(management.Conflict):
+                prefs.save(dict(section="controller", config=controller, revision=0), current)
+            with self.assertRaises(ValueError):
+                prefs.save(dict(section="endpoints", config={"device":[]}, key="", revision=2), current)
+
     def test_match_and_capture(self):
         c = dict(type="http", url="http://device.test/", status=200, timeout_seconds=1)
         response = MagicMock()
