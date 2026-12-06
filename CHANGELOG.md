@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.6.11
+
+1. Move the service to app/ and the tests to tests/, copy one directory into the image, and add an image health check. [PR #23](https://github.com/StealthCat/PortWatch/pull/23)
+
 ## 1.6.10
 
 1. Save endpoints individually, keep other edits in place, and show save confirmations and errors at the top across Settings. [PR #22](https://github.com/StealthCat/PortWatch/pull/22)
