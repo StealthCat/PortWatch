@@ -33,8 +33,9 @@ class Dashboard:
                 c = resolve_check(c, device.get("host"))
                 if c["type"] == "http":
                     url = urlsplit(c["url"])
-                    name = "HTTP " + (url.path or "/")
-                    label = f"{url.scheme.upper()} {url.port or (443 if url.scheme == 'https' else 80)}"
+                    protocol = url.scheme.upper()
+                    name = f"{protocol} {url.path or '/'}"
+                    label = f"{protocol} {url.port or (443 if url.scheme == 'https' else 80)}"
                     expected = str(c["status"])
                     if c.get("method") == "HEAD":
                         name += " (HEAD)"
