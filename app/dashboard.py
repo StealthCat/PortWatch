@@ -144,6 +144,16 @@ class Dashboard:
                     return
                 if self.path == "/login":
                     data, content_type = (STATIC / "login.html").read_bytes(), "text/html; charset=utf-8"
+                elif self.path == "/settings.js":
+                    data, content_type = (STATIC / "settings.js").read_bytes(), "application/javascript"
+                elif self.path == "/api/settings/summary":
+                    network = prefs.public(cfg)["network"]
+                    tls = settings.public()
+                    self.reply(dict(
+                        users=len(users.users()), pushover=dashboard.integrations.settings()["enabled"],
+                        families=[name for key, name in (("ipv4", "IPv4"), ("ipv6", "IPv6")) if network[key]],
+                        https=tls["enabled"], ready=tls["ready"], expires=settings.expires))
+                    return
                 elif self.path == "/settings/accounts":
                     data, content_type = (STATIC / "accounts.html").read_bytes(), "text/html; charset=utf-8"
                 elif self.path == "/api/users":

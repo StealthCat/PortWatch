@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.6.14
+
+1. Show live settings summaries and certificate expiry, search endpoints by name or host, and review or discard changes per endpoint. [PR #31](https://github.com/StealthCat/PortWatch/pull/31)
+
 ## 1.6.13
 
 1. Show the port name configured in UniFi in the switch port picker, and on the dashboard when nothing is attached to the port. [PR #30](https://github.com/StealthCat/PortWatch/pull/30)

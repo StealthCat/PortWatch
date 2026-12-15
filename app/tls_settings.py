@@ -7,6 +7,7 @@ import json
 import logging
 import os
 import re
+from functools import lru_cache
 import ssl
 import tempfile
 import threading
@@ -77,6 +78,7 @@ class Settings:
         if not 1 <= self.https_port <= 65535:
             raise ValueError("Invalid HTTPS port")
         self.ready = False
+        self.expires = None
         if self.file.exists():
             self.render(self.read(),False)
         else:
@@ -126,6 +128,7 @@ class Settings:
                 settings.update(mode=mode,uploaded=ident)
             self.render(settings,False)
             self.ready = False
+            self.expires = None
             self.prune(settings)
 
     def prune(self, settings):
@@ -186,7 +189,10 @@ class Settings:
         except (OSError, ValueError, subprocess.SubprocessError):
             ready = False
         with self.lock:
-            if settings == self.read() and self.ready != ready:
+            if settings != self.read():
+                return
+            self.expires = certificate_expiry(leaf) if ready else None
+            if self.ready != ready:
                 self.render(settings,ready)
                 self.ready = ready
 
@@ -200,6 +206,17 @@ class Settings:
                     logging.exception("HTTPS readiness check failed")
                 time.sleep(5)
         threading.Thread(target=monitor,daemon=True).start()
+
+
+@lru_cache(maxsize=2)
+def certificate_expiry(leaf):
+    # Only inspect the served public leaf. Display metadata never gates HTTPS.
+    try:
+        result = subprocess.run(["openssl", "x509", "-noout", "-enddate"],
+                                input=leaf, text=True, capture_output=True, timeout=3, check=True)
+        return ssl.cert_time_to_seconds(result.stdout.strip().removeprefix("notAfter="))
+    except (ValueError, OSError, subprocess.SubprocessError):
+        return None
 
 
 def cert_der(chain):
