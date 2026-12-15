@@ -211,7 +211,7 @@ function drawMapping(g,d){
  const switches=[...(site?.switches||[])].sort((a,b)=>nameOrder.compare(a.name,b.name));
  picker("PoE switch",d.switch_id,switches.map(x=>({value:x.id,label:x.name})),v=>{d.switch_id=v;d.port=0});
  const ports=switches.find(x=>x.id===d.switch_id)?.ports||[];
- picker("Switch port",d.port,ports.map(p=>({value:p.idx,disabled:!p.poe,label:p.idx+" · "+p.name+" · "+p.state+" · "+(p.clients.join(", ")||"Attachment unreported")+(p.poe?"":" · No PoE")})),v=>d.port=Number(v));
+ picker("Switch port",d.port,ports.map(p=>({value:p.idx,disabled:!p.poe,label:[p.idx,p.name,p.state,p.clients.join(", ")||(p.name==="Port "+p.idx?"Attachment unreported":""),p.poe?"":"No PoE"].filter(Boolean).join(" · ")})),v=>d.port=Number(v));
 }
 function renderHealth(health){
  if(!health)return;
