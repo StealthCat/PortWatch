@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.6.13
+
+1. Show the port name configured in UniFi in the switch port picker, and on the dashboard when nothing is attached to the port. [PR #30](https://github.com/StealthCat/PortWatch/pull/30)
+
 ## 1.6.12
 
 1. Run code, workflow and secret scans in GitHub Actions and enable weekly dependency update checks. [PR #24](https://github.com/StealthCat/PortWatch/pull/24)

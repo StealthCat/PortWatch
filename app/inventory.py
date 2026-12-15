@@ -38,6 +38,7 @@ class Inventory:
         self.key = key
         self.opener = opener or client
         self.locations = {}
+        self.port_names = {}
         self.snapshot = dict(sites=[], checked=None, status="Loading" if base and key else "Configure UniFi first")
 
     def get(self,path):
@@ -72,6 +73,9 @@ class Inventory:
                 key=(uplink["uplink_mac"].lower(),str(uplink["uplink_remote_port"]))
                 attached.setdefault(key,[]).append(device.get("name") or device.get("mac","Adopted device"))
             for port in device.get("port_table",[]):
+                # The name set for the port in UniFi; the integration API does not report it.
+                if device.get("mac") and port.get("port_idx") and port.get("name"):
+                    self.port_names[device["mac"].lower(),str(port["port_idx"])]=port["name"]
                 for peer in port.get("lldp_table") or []:
                     label=peer.get("system_name") or peer.get("chassis_id")
                     if label and device.get("mac") and port.get("port_idx"):
@@ -89,6 +93,7 @@ class Inventory:
                 switches=[]
                 sites.append(dict(id=site["id"],name=site.get("name") or site["id"],switches=switches))
                 prefix="/sites/"+quote(site["id"],safe="")+"/devices"
+                self.port_names={}
                 try:
                     attached=self.attachments(site)
                 except (OSError, http.client.HTTPException, ValueError, KeyError) as exc:
@@ -104,7 +109,7 @@ class Inventory:
                     ports=[]
                     for p in detail.get("interfaces",{}).get("ports",[]):
                         idx=p["idx"]
-                        ports.append(dict(idx=idx,name=p.get("name") or f"Port {idx}",state=p.get("state","Unknown"),
+                        ports.append(dict(idx=idx,name=p.get("name") or self.port_names.get((mac,str(idx))) or f"Port {idx}",state=p.get("state","Unknown"),
                                           poe=isinstance(p.get("poe"),dict),clients=attached.get((mac,str(idx)),[])))
                     if any(p["poe"] for p in ports):
                         switches.append(dict(id=device["id"],name=detail.get("name") or device.get("name") or mac,ports=ports))
@@ -112,7 +117,9 @@ class Inventory:
             for s in sites:
                 for sw in s["switches"]:
                     for p in sw["ports"]:
-                        attachment=", ".join(p["clients"]) or "Attachment unreported"
+                        # With nothing reported on the port, fall back to the name configured for it.
+                        named=p["name"] if p["name"]!=f'Port {p["idx"]}' else ""
+                        attachment=", ".join(p["clients"]) or named or "Attachment unreported"
                         locations[s["id"],sw["id"],p["idx"]]=f'{s["name"]} / {sw["name"]} / Port {p["idx"]} · {attachment}'
             self.locations=locations
             self.snapshot=dict(sites=sites,checked=time.time(),status="Client mapping limited" if partial else "Updated")
