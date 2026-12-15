@@ -47,7 +47,7 @@ with sync_playwright() as pw:
     assert page.get_by_label("Endpoint name").input_value() == "Unfinished camera"
     assert not enabled.is_checked()
     enabled.check()
-    page.get_by_role("button", name="Save",exact=True).click()
+    page.get_by_role("button", name="Save changes",exact=True).click()
     page.get_by_text("Choose a site for Unfinished camera", exact=False).wait_for()
     # Wait for the service to finish its post-save restart before the next write.
     page.get_by_role("button", name="UniFi & monitoring").click()
@@ -69,7 +69,7 @@ with sync_playwright() as pw:
     assert persisted["config"]["api_base"] == "https://localhost:1"
     page.get_by_role("button", name="Endpoints", exact=True).click()
     page.locator("#invStatus").filter(has_text="Connection refused").wait_for()
-    page.get_by_label("Host",exact=True).fill("127.0.0.1")
+    page.get_by_label("Hostname",exact=True).fill("127.0.0.1")
     page.get_by_label("Service port").fill("1")
     page.get_by_role("button", name="Test grab").click()
     page.get_by_text("Test failed. Connection refused.", exact=False).wait_for()
@@ -104,7 +104,7 @@ with sync_playwright() as pw:
     page.get_by_text("Test failed. Connection refused.", exact=False).wait_for()
     page.get_by_role("combobox", name="Protocol").select_option("http")
     # The endpoint's host is entered once; the check only names its port and path.
-    page.get_by_label("Host",exact=True).fill("portwatch")
+    page.get_by_label("Hostname",exact=True).fill("portwatch")
     page.get_by_label("Service port").fill("8080")
     page.get_by_label("Path",exact=True).fill("/login")
     page.get_by_role("button", name="Test grab").click()
@@ -167,15 +167,23 @@ with sync_playwright() as pw:
     def menu_names():
         return page.locator("#endpointMenu strong").all_text_contents()
     assert menu_names()==["Alpha","rack 2","Rack 10"]
-    switch = page.get_by_role("combobox",name="PoE switch")
+    switch = page.get_by_role("combobox",name="UniFi switch")
     switch.locator("option",has_text="rack 2").wait_for(state="attached")
-    assert switch.locator("option").all_text_contents()==["Select poe switch","rack 2","Rack 10"]
+    assert switch.locator("option").all_text_contents()==["Select unifi switch","rack 2","Rack 10"]
     assert switch.input_value()=="two"
     switches.append(dict(id="first",name="Annex",ports=[]))
     switch.locator("option",has_text="Annex").wait_for(state="attached")
-    assert switch.locator("option").all_text_contents()==["Select poe switch","Annex","rack 2","Rack 10"]
-    assert switch.input_value()=="two" and page.get_by_label("Switch port").input_value()=="3"
+    assert switch.locator("option").all_text_contents()==["Select unifi switch","Annex","rack 2","Rack 10"]
+    assert switch.input_value()=="two" and page.get_by_label("PoE port").input_value()=="3"
     page.get_by_role("button",name="Rack 10",exact=False).click()
+    search = page.get_by_label("Search endpoints")
+    search.fill("RACK 2")
+    assert menu_names()==["rack 2"]
+    search.fill("")
+    name.fill("Temporary")
+    assert page.locator("label.edited").count()==1
+    page.get_by_role("button", name="Discard", exact=True).click()
+    assert name.input_value()=="Rack 10" and not writes
     name.fill("Beta")
     assert menu_names()==["Alpha","Beta","rack 2"]
     assert page.locator("#endpointMenu [aria-current=true] strong").inner_text()=="Beta"
@@ -184,7 +192,7 @@ with sync_playwright() as pw:
     assert menu_names()==["Aardvark","Alpha","Beta","rack 2"]
     assert name.input_value()=="Aardvark"
     page.get_by_role("button",name="Beta",exact=False).click()
-    save = page.get_by_role("button",name="Save",exact=True)
+    save = page.get_by_role("button",name="Save changes",exact=True)
     save.click()
     notice=page.locator("#message")
     notice.get_by_text("Settings changed.",exact=False).wait_for()

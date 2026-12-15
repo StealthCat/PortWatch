@@ -1,6 +1,17 @@
-<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Settings · PortWatch</title><link rel="stylesheet" href="/console.css"><body class="settings"><header><a class="brand" href="/" aria-label="PortWatch dashboard"><i aria-hidden="true"></i>Port<span>Watch</span></a><a class="back" href="/">← Overview</a></header><main hidden id="main"><h1>Settings</h1><nav class="settings-tabs" aria-label="Settings"><button data-tab="endpoints">Endpoints</button><button data-tab="controller">UniFi & monitoring</button><button data-tab="network">Network</button><a href="/settings/accounts">Users & notifications</a><a href="/settings/tls">Certificates</a></nav>
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Settings · PortWatch</title><link rel="stylesheet" href="/console.css"><body class="settings"><header><a class="brand" href="/" aria-label="PortWatch dashboard"><i aria-hidden="true"></i>Port<span>Watch</span></a><a class="back" href="/">← Overview</a></header><main hidden id="main"><h1>Settings</h1><nav class="settings-tabs" aria-label="Settings"><button data-tab="endpoints">Endpoints</button><button data-tab="controller">UniFi & monitoring</button><button data-tab="network">Network</button><a href="/settings/accounts">Users & notifications</a><a href="/settings/tls">Certificates</a></nav><script src="/settings.js"></script>
 <p class="settings-notice" id="message" role="status" aria-live="polite" aria-atomic="true"></p>
-<section id="endpoints"><div class="row"><h2>Endpoints</h2><button id="add">Add endpoint</button></div><small id="invStatus" role="status"></small> <a id="inventoryLink" href="#controller">Controller settings</a><div class="endpoint-layout"><div id="endpointMenu" class="endpoint-menu" role="navigation" aria-label="Endpoints"></div><div id="list"></div></div></section>
+<section id="endpoints" class="endpoint-layout">
+ <aside class="directory">
+  <h2>Endpoints</h2>
+  <div class="search"><input type="search" id="filter" aria-label="Search endpoints" placeholder="Search endpoints"></div>
+  <div id="endpointMenu" class="endpoint-menu" role="navigation" aria-label="Endpoints"></div>
+  <button id="add" aria-label="Add endpoint">＋ Add endpoint</button>
+ </aside>
+ <div id="list"></div>
+</section>
+<details id="discovery"><summary>Controller inventory</summary>
+ <small id="invStatus" role="status"></small> <a id="inventoryLink" href="#controller">Controller settings</a>
+</details>
 <section id="controller" hidden><h2>UniFi & monitoring</h2><div class="grid"><label class="wide">Controller IP or hostname<input id="base" placeholder="unifi.home.arpa" spellcheck="false" autocapitalize="none"><small>API paths are detected automatically. Add a port if needed.</small></label>
 <label>Operating mode<select id="dry"><option value="true">Dry run</option><option value="false">Live PoE cycling</option></select></label>
 <label>API key action<select id="keyMode"><option>Keep existing</option><option>Replace</option><option>Clear</option></select></label>
@@ -30,14 +41,22 @@ function draftSignature(d){
  for(const check of config.check)if(check.type==="dns"&&check.record==="A")delete check.record;
  return JSON.stringify(config);
 }
-function remember(d){saved.set(d,{name:d.name,baseline:draftSignature(d)})}
+function remember(d){saved.set(d,{name:d.name,snapshot:structuredClone(d),baseline:draftSignature(d)})}
 function isDirty(d){return saved.get(d)?.baseline!==draftSignature(d)}
 function pendingEndpoints(){return state?.config.device.some(isDirty)}
 
 function syncActions(){
  $("dirty").textContent=drafts.has(activeTab)?"Unsaved changes":"";
  const save=$("saveEndpoint");
- if(save&&state.config.device[selected])save.hidden=!isDirty(state.config.device[selected]);
+ if(save&&state.config.device[selected]){
+  const d=state.config.device[selected],before=saved.get(d)?.snapshot;
+  save.parentElement.hidden=save.hidden=!isDirty(d);
+  for(const label of $("list").querySelectorAll("[data-key]")){
+   const key=label.dataset.key;
+   label.classList.toggle("edited",!!before&&(key==="enabled"?(before.enabled!==false)!==(d.enabled!==false):before[key]!==d[key]));
+  }
+  paintHealth();
+ }
  $("testController").disabled=drafts.has("controller")||testingSince!==undefined||!state?.has_key||!state.config.api_base;
  $("testHint").textContent=drafts.has("controller")?" Save changes to test this connection.":testingSince!==undefined?" Check requested…":"";
 }
@@ -52,6 +71,7 @@ function field(parent,obj,key,label,opts={}){
  const wrap=node("label",label), input=node(opts.choices?"select":opts.multi?"textarea":"input");
  if(opts.choices)for(const value of opts.choices)input.add(new Option(opts.labels?.[value]||value,value));
  if(opts.number)input.type="number";if(opts.placeholder)input.placeholder=opts.placeholder;input.value=obj[key]??"";wrap.append(input);parent.append(wrap);
+ if(obj===state?.config.device[selected])wrap.dataset.key=key;
  input.oninput=()=>{if(opts.optional&&input.value==="")delete obj[key];else obj[key]=opts.number?Number(input.value):opts.crlf?input.value.replace(/\r?\n/g,"\r\n"):input.value;if(!opts.local)changed();opts.onchange?.()};
  return input;
 }
@@ -105,7 +125,16 @@ function addCheck(parent,d,c,i){
  box.open=openChecks.get(d)===i;
  // One check is open at a time; the others collapse to their summary line.
  box.ontoggle=()=>{if(box.open){openChecks.set(d,i);for(const other of parent.querySelectorAll("details.check"))if(other!==box)other.open=false}else if(openChecks.get(d)===i)openChecks.set(d,-1)};
- box.addEventListener("input",()=>{title.textContent=checkSummary(c,d)});
+ const mark=node("span"),description=node("span"),port=node("span");
+ mark.className="result";mark.role="img";
+ title.replaceChildren(mark,description,port);
+ function describeCheck(){
+  title.title=checkSummary(c,d);
+  const preset=Object.keys(binaryPresets).find(k=>binaryPresets[k][1]===c.wire);
+  description.textContent=c.type!=="tcp"?title.title:preset?c.wire==="rdp-negotiate"?preset:preset+" handshake":Number(c.port)===22&&/ssh/i.test(JSON.stringify([c.contains,c.match]))?"SSH banner":title.title;
+  port.textContent=c.type==="tcp"?"TCP "+c.port:"";
+ }
+ describeCheck();box.addEventListener("input",describeCheck);
  const kind={type:c.type!=="http"?c.type:c.scheme||(c.url?.startsWith("https")?"https":"http")};
  field(grid,kind,"type","Protocol",{choices:["tcp","http","https","dns"],onchange:()=>{
   // Switching between HTTP and HTTPS keeps the check; other switches start a fresh one.
@@ -200,18 +229,24 @@ function clean(c){const copy={...c};if(!copy.send)delete copy.send;return copy}
 let inventory={sites:[],status:"Loading inventory"};
 function drawMapping(g,d){
  g.replaceChildren();
- function picker(label,current,options,change){
+ function picker(key,label,current,options,change){
   const wrap=node("label",label),select=node("select");select.add(new Option("Select "+label.toLowerCase(),""));
   for(const item of options){const opt=new Option(item.label,String(item.value));opt.disabled=!!item.disabled;select.add(opt)}
   if(current&&!options.some(o=>String(o.value)===String(current)))select.add(new Option("Saved selection · unavailable",String(current)));
+  wrap.dataset.key=key;
+  wrap.classList.toggle("edited",saved.has(d)&&saved.get(d).snapshot[key]!==d[key]);
+  if(key==="site_id"){
+   wrap.className+=" wide";
+   wrap.hidden=options.length===1&&current===options[0].value;
+  }
   select.value=current?String(current):"";select.onchange=()=>{change(select.value);changed();drawMapping(g,d);drawMenu()};wrap.append(select);g.append(wrap)
  }
- picker("Site",d.site_id,inventory.sites.map(x=>({value:x.id,label:x.name})),v=>{d.site_id=v;d.switch_id="";d.port=0});
+ picker("site_id","Site",d.site_id,inventory.sites.map(x=>({value:x.id,label:x.name})),v=>{d.site_id=v;d.switch_id="";d.port=0});
  const site=inventory.sites.find(x=>x.id===d.site_id);
  const switches=[...(site?.switches||[])].sort((a,b)=>nameOrder.compare(a.name,b.name));
- picker("PoE switch",d.switch_id,switches.map(x=>({value:x.id,label:x.name})),v=>{d.switch_id=v;d.port=0});
+ picker("switch_id","UniFi switch",d.switch_id,switches.map(x=>({value:x.id,label:x.name})),v=>{d.switch_id=v;d.port=0});
  const ports=switches.find(x=>x.id===d.switch_id)?.ports||[];
- picker("Switch port",d.port,ports.map(p=>({value:p.idx,disabled:!p.poe,label:[p.idx,p.name,p.state,p.clients.join(", ")||(p.name==="Port "+p.idx?"Attachment unreported":""),p.poe?"":"No PoE"].filter(Boolean).join(" · ")})),v=>d.port=Number(v));
+ picker("port","PoE port",d.port,ports.map(p=>({value:p.idx,disabled:!p.poe,label:["Port "+p.idx,p.name==="Port "+p.idx?"":p.name,p.state,p.clients.join(", ")||(p.name==="Port "+p.idx?"Attachment unreported":""),p.poe?"":"No PoE"].filter(Boolean).join(" · ")})),v=>d.port=Number(v));
 }
 function renderHealth(health){
  if(!health)return;
@@ -229,7 +264,9 @@ async function inventoryPoll(){
    const health=next.health;
    $("invStatus").textContent=(health?.state==="Down"?"Controller down. "+health.detail+" "+(next.sites.length?"Showing last known inventory.":"Site and port discovery is unavailable.")+" Retrying automatically.":next.status)+(next.checked?" · Inventory checked "+new Date(next.checked*1000).toLocaleTimeString():"");
    renderHealth(health);
- }catch{ $("invStatus").textContent="Inventory unavailable";$("health").textContent="Controller status unavailable." }
+   if(health?.state==="Down"&&!$("discovery").dataset.down)$("discovery").open=true;
+   $("discovery").dataset.down=health?.state==="Down"?"yes":"";
+ }catch{ $("discovery").open=true;$("invStatus").textContent="Inventory unavailable";$("health").textContent="Controller status unavailable." }
  finally{setTimeout(inventoryPoll,testingSince!==undefined?1500:5000)}
 }
 let selected=-1;
@@ -240,53 +277,105 @@ function mappingSummary(d){
  const sw=inventory.sites.find(x=>x.id===d.site_id)?.switches.find(x=>x.id===d.switch_id);
  return (sw?sw.name+" · ":"")+"Port "+d.port;
 }
+$("filter").before(settingsUI.icon("search"));
+$("filter").oninput=drawMenu;
+function paintHealth(){
+ const devices=state?.config.device;
+ if(!devices)return;
+ const status=d=>settingsUI.lookup(saved.get(d)?.name);
+ for(const item of $("endpointMenu").querySelectorAll("button")){
+  const d=devices[item.dataset.index];
+  if(!d)continue;
+  const dot=item.querySelector(".dot");
+  dot.dataset.health=dot.title=status(d)?.status||"Pending";
+  dot.setAttribute("aria-label",dot.title);
+ }
+ const d=devices[selected],badge=$("endpointHealth");
+ if(!d||!badge)return;
+ const live=status(d);
+ badge.dataset.health=badge.textContent=live?.status||"Pending";
+ badge.title="Last reported status for the saved endpoint";
+ const original=saved.get(d)?.snapshot;
+ const checks=$("list").querySelectorAll(".check summary");
+ checks.forEach((summary,i)=>{
+  const c=d.check[i];
+  if(!c)return;
+  const changed=!original||d.host!==original.host||JSON.stringify(c)!==JSON.stringify(original.check[i]);
+  const result=changed?null:live?.checks?.[i]?.result;
+  const mark=summary.querySelector(".result");
+  const pending=!result||result==="Pending";
+  mark.textContent=pending?"·":result==="ok"?"✓":"×";
+  mark.dataset.health=pending?"Pending":result==="ok"?"Healthy":"Failing";
+  mark.title=pending?"Pending":result==="ok"?"Passed":result;
+  mark.setAttribute("aria-label",mark.title);
+  summary.classList.toggle("edited",changed&&!!original);
+ });
+}
+document.addEventListener("endpoint-health",paintHealth);
 function drawMenu(){
  const menu=$("endpointMenu");menu.replaceChildren();
  const ordered=state.config.device.map((d,i)=>({d,i})).sort((a,b)=>nameOrder.compare(a.d.name,b.d.name));
  if(!state.config.device[selected])selected=ordered[0]?.i??-1;
  ordered.forEach(({d,i})=>{
-  const item=node("button"),where=mappingSummary(d);item.type="button";item.setAttribute("aria-current",i===selected);
+  const query=$("filter").value.trim().toLowerCase();
+  if(![d.name,d.host].some(value=>value.toLowerCase().includes(query)))return;
+  const item=node("button"),where=mappingSummary(d);
+  item.dataset.index=i;item.type="button";item.setAttribute("aria-current",i===selected);
   const meta=node("small",(d.enabled===false?"Monitor only · ":"")+(where||"Needs a switch port")+" · "+d.check.length+(d.check.length===1?" check":" checks"));
-  if(!where)meta.className="todo";
-  item.append(node("strong",d.name||"Unnamed endpoint"),meta);
-  if(isDirty(d)){const flag=node("small",saved.has(d)?"Unsaved changes":"New endpoint");flag.className="draft-flag";item.append(flag)}
+  meta.className="sr-only";
+  item.title=meta.textContent;
+  const dot=node("span");dot.className="dot";dot.role="img";
+  item.append(settingsUI.deviceIcon(d.name),node("strong",d.name||"Unnamed endpoint"),meta,dot);
+  if(isDirty(d)){item.classList.add("draft");meta.append(saved.has(d)?" · Unsaved changes":" · New endpoint")}
   item.onclick=()=>{selected=i;msg("");draw()};menu.append(item)});
+ if(!menu.children.length&&ordered.length)menu.append(node("small","No matching endpoints"));
+ paintHealth();
 }
 function draw(){
  const devices=state.config.device,list=$("list");list.replaceChildren();
  drawMenu();$("endpointMenu").hidden=!devices.length;
  if(!devices.length){const empty=node("p","No endpoints yet. Add one to monitor a device and the PoE port that powers it.");empty.className="empty-note";list.append(empty);return}
  const d=devices[selected],g=node("div"),heading=node("div");g.className="grid";heading.className="endpoint-editor-heading";
- const save=button("Save",guarded(()=>saveEndpoint(d)),"primary");save.id="saveEndpoint";save.hidden=!isDirty(d);
+ const save=button("Save changes",guarded(()=>saveEndpoint(d)),"primary");save.id="saveEndpoint";save.hidden=!isDirty(d);
  const title=node("h3",d.name||"Unnamed endpoint");title.id="editorTitle";
- heading.append(title,save);list.append(heading,g);
- field(g,d,"name","Endpoint name",{onchange:()=>{title.textContent=d.name||"Unnamed endpoint"}});field(g,d,"host","Host",{placeholder:"camera.lan or 192.168.1.20"});
+ const badge=node("span");badge.id="endpointHealth";
+ heading.append(title,badge);list.append(heading,g);
+ field(g,d,"name","Endpoint name",{onchange:()=>{title.textContent=d.name||"Unnamed endpoint"}});field(g,d,"host","Hostname",{placeholder:"camera.lan or 192.168.1.20"});
  const enabledLabel=node("label"),enabled=node("input");enabled.type="checkbox";enabled.checked=d.enabled!==false;
  enabled.onchange=()=>{d.enabled=enabled.checked;changed();drawMenu()};
- enabledLabel.append(enabled,"Allow automatic PoE resets");g.append(enabledLabel);
- const mapping=node("div");mapping.className="grid wide";g.append(mapping);mapping.render=()=>drawMapping(mapping,d);mapping.render();
- const timing=node("details"),summary=node("summary"),tg=node("div");timing.className="timing";tg.className="grid";timing.append(summary,tg);list.append(timing);
+ enabledLabel.className="wide automatic";enabledLabel.dataset.key="enabled";
+ enabledLabel.append("Allow automatic PoE resets",enabled);
+ const mapping=node("div");mapping.className="grid wide";g.append(mapping);mapping.render=()=>drawMapping(mapping,d);mapping.render();g.append(enabledLabel);
+ const timing=node("details"),summary=node("summary"),tg=node("div");timing.className="timing";tg.className="grid";timing.append(summary,tg);
  const describe=()=>{summary.textContent="Timing · poll every "+d.interval_seconds+"s · cycle after "+d.failure_seconds+"s down · rearm after "+d.recovery_seconds+"s healthy"};
  for(const [key,label] of [["interval_seconds","Poll interval (s)"],["failure_seconds","Failure window (s)"],["recovery_seconds","Recovery window (s)"]])field(tg,d,key,label,{number:true,onchange:describe});
  describe();timing.open=timingOpen.has(d);timing.ontoggle=()=>{timing.open?timingOpen.add(d):timingOpen.delete(d)};
- const bar=node("div");bar.className="row";bar.append(node("h3","Port checks"),button("Add port check",()=>{d.check.push(blankCheck());openChecks.set(d,d.check.length-1);changed();draw()}));list.append(bar);
- if(!openChecks.has(d))openChecks.set(d,d.check.length===1?0:-1);
+ const bar=node("div");bar.className="row checks-title";bar.append(node("h3","Health checks"),button("+ Add check",()=>{d.check.push(blankCheck());openChecks.set(d,d.check.length-1);changed();draw()}));list.append(bar);
+ if(!openChecks.has(d))openChecks.set(d,!saved.has(d)&&d.check.length===1?0:-1);
  d.check.forEach((c,i)=>addCheck(list,d,c,i));
+ list.append(timing);
  const row=node("div");row.className="row endpoint-actions";
  row.append(button("Duplicate endpoint",()=>{
    // Keep the site and switch; the copy needs its own port and name.
-   const copy=structuredClone(d);copy.name=d.name+" copy";copy.port=0;devices.splice(selected+1,0,copy);selected++;changed();draw();focusName()}),
-  button(saved.has(d)?"Remove endpoint":"Discard draft",guarded(()=>saveEndpoint(d,true)),"remove"));
- list.append(row);
+   const copy=structuredClone(d);copy.name=d.name+" copy";copy.port=0;$("filter").value="";devices.splice(selected+1,0,copy);selected++;changed();draw();focusName()}));
+ if(saved.has(d))row.append(button("Remove endpoint",guarded(()=>saveEndpoint(d,true)),"remove"));
+ const actions=node("div");actions.className="save-bar";
+ const discard=button(saved.has(d)?"Discard":"Discard draft",guarded(()=>{
+  if(!saved.has(d))return saveEndpoint(d,true);
+  const restored=structuredClone(saved.get(d).snapshot);
+  devices[selected]=restored;remember(restored);draw();msg("Changes discarded.");
+ }));
+ actions.append(node("span","Unsaved changes"),discard,save);
+ list.append(row,actions);syncActions();
 }
 function focusName(){const input=$("list").querySelector("input");input.focus();input.select()}
 function tab(id){
- activeTab=id;
+ activeTab=id;$("discovery").hidden=id!=="endpoints";
  for(const n of document.querySelectorAll("[data-tab]")){const active=n.dataset.tab===id;$(n.dataset.tab).hidden=!active;n.setAttribute("aria-current",active)}
  $("actions").hidden=id!=="controller";msg("");syncActions();
 }
 function addEndpoint(){
- state.config.device.push(endpoint());selected=state.config.device.length-1;changed();draw();focusName();
+ $("filter").value="";state.config.device.push(endpoint());selected=state.config.device.length-1;changed();draw();focusName();
 }
 function openSection(){
  const id=location.hash.slice(1);
@@ -340,7 +429,7 @@ async function saveEndpoint(d,remove=false){
        config:{original_name:original,device:remove?null:endpointConfig(d)}});
      state.revision=result.revision;
    }
-   if(remove)state.config.device.splice(state.config.device.indexOf(d),1);else remember(d);
+   if(remove)state.config.device.splice(state.config.device.indexOf(d),1);else {if(isDirty(d))settingsUI.invalidate(original);remember(d);}
    draw();syncActions();
    msg(remove?(original===null?"Draft discarded.":original+" removed."):d.name+" saved.");
  }finally{$("main").inert=false}
