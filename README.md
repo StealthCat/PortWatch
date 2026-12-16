@@ -1,28 +1,27 @@
 # PortWatch
 
-PortWatch monitors services on devices powered by UniFi switches. When an endpoint keeps returning unexpected responses for the configured failure window, PortWatch can power-cycle its mapped PoE port. Run the Docker Compose stack on a host that stays powered during recovery.
+PortWatch checks the services running on devices powered by UniFi switches. If a service keeps failing, PortWatch can restart the device by cycling its switch port. **Dry run** shows when PortWatch would intervene while leaving power on.
 
-![PortWatch network overview showing nine endpoints, eight healthy, one failing, and the UniFi controller up](docs/screenshots/network-overview.png)
+[Quick start](#start-in-dry-run-mode) · [Investigate a failure](#investigate-a-failure) · [Configure checks](#configure-checks) · [Notifications](#pushover-notifications) · [HTTPS](#caddy-and-certificates) · [Recovery](#recovery-and-restart-behavior)
 
-[Start in dry-run mode](#start-in-dry-run-mode) · [Configure checks](#configure-checks) · [Set up HTTPS](#caddy-and-certificates) · [Understand recovery](#recovery-and-restart-behavior)
+![Network overview in dry run with eight healthy endpoints, one failing camera and two passing database checks](docs/screenshots/network-overview.png)
 
-## Read endpoint health
-
-Select an endpoint to see which checks passed, failed, or are still pending. In this example, the database host responds to SSH on port 22 and completes a MySQL handshake on port 3306. Each row shows the expected response alongside the latest result.
-
-![Health checks showing a passing SSH banner check and a passing MySQL handshake check](docs/screenshots/health-checks.png)
-
-To monitor an endpoint without automatically rebooting it, select it in **Settings → Endpoints**, clear **Allow automatic PoE resets**, and click **Save** in that endpoint’s editor. Checks, dashboard results, and configured failure notifications continue. The endpoint summary shows **Automatic PoE resets off**. Re-enabling resets starts a fresh failure window. Existing PoE incident reservations still require healthy recovery before another reset. In TOML, `enabled = false` under `[[device]]` selects monitor-only behavior. Previously disabled endpoints adopt this behavior on upgrade.
-
-Use **Healthy** or **Failing** on Network overview to filter the endpoint list. Search narrows the selected group. Choose **Endpoints** for all statuses. Icons are inferred from endpoint names. Override the icon in **Settings → Endpoints** and save that endpoint to use the same icon on both pages.
-
-Under **Settings → Users & notifications**, **Send test notification** sends a single real Pushover message, even if automatic notifications are off. Enter draft credentials or leave either field blank to reuse its saved value. Testing does not save edits or retry failed tests. Acceptance by Pushover does not confirm receipt on a device.
-
-**Pushover** accepts an application token and user/group key. Enable notifications and choose a post-restart recovery deadline. PortWatch queues one failure alert per outage, one restart alert when UniFi accepts a live cycle, one overdue alert on the first failing round after that deadline, and one restored alert on the first passing round that ends the outage, which says when the outage included a PoE restart. A passing round clears the deadline. Dry-run simulations do not generate restart alerts. Pending messages survive restarts and retry with backoff for about a day. An alert Pushover refuses, for example because of an invalid token or user key, is dropped and reported on the notifications page. While delivery is failing the queue keeps the newest 200 alerts.
+The screenshots use sample devices. The database passes both its SSH and MySQL checks. To find the one device that needs attention, select **Failing**.
 
 ## Start in dry-run mode
 
-On a fresh clone, copy the template once with `cp -n .env.sample .env`. Git ignores your .env. Set PORTWATCH_BIND_IPV4, PORTWATCH_BIND_IPV6 and PORTWATCH_PORT in your local .env. Defaults publish the dashboard on 127.0.0.1 and ::1, port 8080. Use addresses assigned to the Docker host for LAN access. Enter IPv6 without brackets in .env and use brackets in the browser URL, for example http://[::1]:8080. All dashboard access requires login. Publish to trusted interfaces only. Recreate the container after changing a binding. On a Docker host without IPv6, add the IPv4-only override to every Compose command: `docker compose -f compose.yaml -f compose.ipv4.yaml up -d`.
+Run Docker Compose on a host that will stay powered during recovery. From a terminal, clone the repository and create the local configuration once.
+
+```sh
+git clone https://github.com/StealthCat/PortWatch.git
+cd PortWatch
+cp -n .env.sample .env
+chmod 600 .env
+```
+
+The dashboard defaults to [http://127.0.0.1:8080](http://127.0.0.1:8080) and `[::1]:8080`. For LAN access, edit `PORTWATCH_BIND_IPV4`, `PORTWATCH_BIND_IPV6` and `PORTWATCH_PORT` in `.env`. Use trusted host interfaces and omit brackets around IPv6 addresses in the file. Recreate containers after changing bindings.
+
+On IPv4-only hosts, replace `docker compose` in each command with `docker compose -f compose.yaml -f compose.ipv4.yaml`.
 
 Keep credentials in the shell or an ignored .env.local. With a local override, use `docker compose --env-file .env --env-file .env.local up -d --force-recreate`. The ignored .env can also hold deployment credentials. Set permissions with `chmod 600 .env`.
 
@@ -35,15 +34,43 @@ docker compose up -d
 docker compose exec portwatch python accounts.py admin
 ```
 
-Enter a password of at least 12 characters at the prompt. Sign in over HTTP during initial setup, or over HTTPS once configured. Existing installations also need this step when upgrading from management tokens. **Settings → Users & notifications** lets administrators add and remove users, change roles and reset passwords. Viewers can monitor the dashboard. Password and role changes revoke that user's sessions. Sessions expire after 12 hours. Ten failed sign-ins for a username from one client address pause further attempts from that address for up to five minutes; other addresses are unaffected. Preserve the state volume containing your users and sessions.
+Enter a password of at least 12 characters at the prompt. Sign in over HTTP during initial setup, or over HTTPS once configured. Existing installations also need this step when upgrading from management tokens. **Settings → Users & notifications** lets administrators add and remove users, change roles and reset passwords. Viewers can monitor the dashboard. Password and role changes revoke that user's sessions. Sessions expire after 12 hours. Ten failed sign-ins for a username from one client address pause further attempts from that address for up to five minutes. Other addresses are unaffected. Preserve the state volume containing your users and sessions.
 
-New deployments start with zero endpoints. **Settings → UniFi & monitoring** configures the API URL and key. The dashboard checks authenticated site listing every minute, including in dry run. An absent URL or key shows Unconfigured. Up means the controller answered with a valid site listing; PoE action permission is tested only when an actual cycle is requested.
+New deployments start with zero endpoints. **Settings → UniFi & monitoring** configures the API URL and key. The dashboard checks authenticated site listing every minute, including in dry run. An absent URL or key shows Unconfigured. Up means the controller answered with a valid site listing. PoE action permission is tested only when an actual cycle is requested.
 
-1. Open **Settings → UniFi & monitoring**, enter the controller hostname or IP and API key, and leave the operating mode set to **Dry run**. PortWatch discovers the API path automatically.
-2. Under **Endpoints**, add a host, select its site, switch and physical PoE port, and add the service checks you want it to pass.
-3. Use **Test grab** to verify the response and save the endpoint. Follow `docker compose logs -f portwatch` to see check results and any proposed resets.
+1. In **Settings → UniFi & monitoring**, enter the controller hostname or IP and API key. Keep **Dry run**, select **Save controller settings**, then **Test connection**. PortWatch discovers the API path.
+2. In **Endpoints**, choose **Add endpoint**. Enter a name and hostname. Select the site if prompted, then the switch and physical PoE port. Verify that this port powers the intended device.
+3. Configure the first check. Use **+ Add check** for additional services. Run **Test grab** to inspect each response, then **Save changes**.
+4. On a test device, return an unexpected response for the full failure window. Watch `docker compose logs -f portwatch` for the simulated reset. Restore the response and confirm recovery before considering [live operation](#enable-live-operation).
 
-For commissioning, point a check at a test endpoint and deliberately return an unexpected response long enough to see the dry-run decision. Restore the expected response and confirm recovery in the logs.
+## Investigate a failure
+
+On **Network overview**, choose **Failing** and select the device. Search filters the current list by endpoint name. Clear the search and select **Endpoints** to see every status.
+
+![Front camera returning HTTP 503 instead of 200 with 112 seconds left in the failure window](docs/screenshots/health-checks.png)
+
+The camera on port 4 returned **503**. Its check expects **200**. The countdown shows how long remains before a failed round can trigger a reset. A passing round clears the timer. In dry run the camera stays powered.
+
+## Manage endpoints
+
+In **Settings → Endpoints**, search by name or host. Select a device to review its switch port, checks and timing. The icon defaults to one inferred from the name. Choose another icon here to change it on both pages.
+
+![Endpoint settings showing the Database host, switch port, automatic reset control and two health checks](docs/screenshots/endpoints.png)
+
+| Goal | Action |
+| --- | --- |
+| Monitor without restarting | Clear **Allow automatic PoE resets** and select **Save changes**. Checks and failure notifications continue. |
+| Reuse checks and timing | Choose **Duplicate endpoint**. Give the copy a distinct name, verify its host and select its port. |
+| Apply one endpoint’s edits | Select **Save changes** in the unsaved changes bar. Other drafts remain until you save them or leave the page. |
+| Undo edits | Choose **Discard** for a saved endpoint or **Discard draft** for a new one. |
+
+In TOML, `enabled = false` under `[[device]]` selects monitor-only behavior. Previously disabled endpoints adopt this behavior on upgrade. Re-enabling resets starts a new failure window. Existing reservations still require healthy recovery before another reset.
+
+## Pushover notifications
+
+Under **Settings → Users & notifications**, **Send test notification** sends a single real Pushover message, even if automatic notifications are off. Enter draft credentials or leave either field blank to reuse its saved value. Testing does not save edits or retry failed tests. Acceptance by Pushover does not confirm receipt on a device.
+
+**Pushover** accepts an application token and user/group key. Enable notifications and choose a post-restart recovery deadline. PortWatch queues one failure alert per outage, one restart alert when UniFi accepts a live cycle, one overdue alert on the first failing round after that deadline, and one restored alert on the first passing round that ends the outage, which says when the outage included a PoE restart. A passing round clears the deadline. Dry-run simulations do not generate restart alerts. Pending messages survive restarts and retry with backoff for about a day. An alert Pushover refuses, for example because of an invalid token or user key, is dropped and reported on the notifications page. While delivery is failing the queue keeps the newest 200 alerts.
 
 ## Upgrading from the tracked .env in 1.0.0
 
@@ -86,26 +113,36 @@ PortWatch writes the managed Caddyfile atomically. Caddy watches it and retains 
 
 ## Enable live operation
 
-Set UNIFI_API_KEY in your shell or use the local override described above. Set dry_run = false and recreate the container. Keep the named state volume across upgrades and run a single service instance. Recreate after editing configuration. TLS verification is enabled. For a private CA, mount your PEM trust bundle read-only and set SSL_CERT_FILE to its in-container path. The bundle applies to all HTTPS calls.
+After verifying each mapping in dry run, open **Settings → UniFi & monitoring**, choose **Live PoE cycling**, select **Save controller settings** and confirm. Review which endpoints allow automatic resets before switching modes. Run one instance and preserve its state volume.
+
+For TOML deployments without saved web preferences, supply `UNIFI_API_KEY` through the environment and recreate the container after changing the operating mode. TLS verification is enabled. For a private CA, use the controller trust settings below or mount a read-only PEM bundle and set `SSL_CERT_FILE` to its container path. The latter applies to all HTTPS calls.
 
 The controller must support the Network Integration API's Execute Port Action operation. PortWatch sends POST /sites/{siteId}/devices/{deviceId}/interfaces/ports/{portIdx}/actions with {"action":"POWER_CYCLE"}. An accepted response means the controller accepted the command. Endpoint recovery is determined independently by the probes.
 
 ## Web settings
 
-Open **Settings** and sign in as an administrator. **Endpoints** lists your devices in a menu and edits one at a time; port checks collapse to a one-line summary, timing sits in its own collapsed section, and **Duplicate endpoint** copies a device's checks and timing for a new port. It adds or removes monitored devices, sets the UniFi site/switch/physical PoE port and timers, and adds multiple HTTP, TCP or DNS checks to the same device. **UniFi & monitoring** manages the controller address, write-only API key and dry-run/live mode. **TLS & ACME** opens certificate settings.
+Administrators can edit checks under **Settings → Endpoints**. Expand a check to edit its protocol, timeout and expected response.
 
-For a port check, enter an HTTP URL (including its port), a TCP host and port, or a DNS name to look up. Use **Test grab** before saving to see the actual status and response. Select response text to build the rule or enter it directly, then grab again to check the result. The test uses the draft check, including its optional TCP request, and never submits a PoE action. HTTP status is checked alongside the response rule.
+Use **Test grab** before saving to see the actual status and response. Select response text to build the rule or enter it directly, then grab again to check the result. The test uses the draft check, including its optional TCP request, and never submits a PoE action. HTTP status is checked alongside the response rule.
 
 | Mode | Success condition |
 | --- | --- |
-| None | Expected HTTP status or successful TCP connection |
+| None | Base check alone (HTTP status, TCP connection or preset handshake, or DNS answer) |
 | Some | Any listed literal occurs |
 | All | Every listed literal occurs, in any order |
 | Regex | One Python regular expression matches anywhere in the UTF-8 response |
 
-Literal matching is case-sensitive. Enter one pattern per line. Regex supports inline flags such as `(?i)`. Checks evaluate up to one MiB; the preview displays the first 16,384 characters. While monitoring, a pattern rule passes as soon as the response received so far satisfies it, so endless or streaming responses are supported; a regex is therefore evaluated against the text received up to that point. Otherwise a TCP response ends at EOF, the size cap or a 250 ms idle gap after the first bytes. Test grab always reads the full preview. The probe runs in a deadline-limited worker.
+Literal matching is case-sensitive. Enter one pattern per line. Regex supports inline flags such as `(?i)`. Checks evaluate up to one MiB. The preview displays the first 16,384 characters. While monitoring, a pattern rule passes as soon as the response received so far satisfies it, so endless or streaming responses are supported. A regex is therefore evaluated against the text received up to that point. Otherwise a TCP response ends at EOF, the size cap or a 250 ms idle gap after the first bytes. Test grab always reads the full preview. The probe runs in a deadline-limited worker.
 
-A changed endpoint shows **Save** beside its name. Saving applies that endpoint and reloads monitoring. Other endpoint drafts stay in the editor until you save them or leave the page. **Discard draft** drops a new endpoint locally. **Remove endpoint** removes a saved endpoint after confirmation. **Save controller settings** applies only the controller form. Save confirmations and errors appear at the top of Settings. In **UniFi & monitoring**, **Test connection** checks the saved host and key and refreshes inventory on success. The panel shows the last check time and any connection error. Existing TOML configuration seeds the editor until the first save. Subsequent starts load the saved configuration from preferences.json in the state volume. Incident reservations survive reloads. A reload continues the failure and recovery countdowns, check results and recent activity of every endpoint whose own settings did not change, including when only the controller settings change. An endpoint you edit, add or rename starts from zero. Countdowns still restart when the container itself restarts. An empty endpoint list pauses all monitoring. Back up the state volume as sensitive data. To revert to TOML and environment credentials, stop PortWatch, move preferences.json out of the state volume, and start PortWatch.
+**Remove endpoint** deletes a saved endpoint after confirmation.
+
+### Saving and reloading settings
+
+**Save controller settings** applies only the controller form. Save confirmations and errors appear at the top of Settings. In **UniFi & monitoring**, **Test connection** checks the saved host and key and refreshes inventory on success. The panel shows the last check time and any connection error.
+
+Existing TOML configuration seeds the editor until the first save. Subsequent starts load the saved configuration from preferences.json in the state volume. Incident reservations survive reloads. A reload continues the failure and recovery countdowns, check results and recent activity of every endpoint whose own settings did not change, including when only the controller settings change. An endpoint you edit, add or rename starts from zero. Countdowns still restart when the container itself restarts. An empty endpoint list pauses all monitoring.
+
+Back up the state volume as sensitive data. To revert to TOML and environment credentials, stop PortWatch, move preferences.json out of the state volume, and start PortWatch.
 
 **Network** configures Docker's published IPv4/IPv6 addresses and HTTP/HTTPS ports. Download the generated compose.override.yaml into the deployment directory and run `docker compose up -d` on the host. Docker applies published-port changes when it recreates containers. Back up an existing custom override before combining settings. The generated override contains only networking values.
 
@@ -121,19 +158,35 @@ For an HTTPS endpoint, select **HTTPS GET** or **HTTPS HEAD** from **Send preset
 
 Under **Certificate verification**, private HTTPS services can use the saved ACME root or UniFi controller CA. Use a hostname or IP covered by the certificate. **Skip certificate verification** accepts any certificate for this check, including a mismatched hostname. Existing checks default to system trust. **Test grab** and scheduled checks use the same settings.
 
-TCP checks offer HTTP GET, HTTP HEAD, SSH identification, RDP negotiation, SMTP EHLO, Redis PING, FTP banner and IMAP capability presets. Selecting a preset sets the default service port; adjust it for nonstandard deployments. Test grab previews the response. Under Certificates → Automatic · ACME, select a PEM file to populate the root CA field and save to apply.
+TCP checks offer HTTP GET, HTTP HEAD, SSH identification, RDP negotiation, SMTP EHLO, Redis PING, FTP banner and IMAP capability presets. Selecting a preset sets the default service port. Adjust it for nonstandard deployments. Test grab previews the response.
 
-For database listeners, choose **Settings → Endpoints → Add port check → Send preset**. Select **Microsoft SQL Server** (1433) for TDS 7.x PRELOGIN, **MySQL** (3306) for its classic protocol greeting, or **PostgreSQL** (5432) for SSL negotiation. Adjust the port for your instance. These checks run without credentials or SQL queries. **Test grab** shows the database version for SQL Server and MySQL, or TLS availability for PostgreSQL. The same response text is available to some, all, and regex matching. SQL Server listeners that require TLS-first TDS 8.0 need a different probe.
+For database listeners, choose **Settings → Endpoints → + Add check → Send preset**. Select **Microsoft SQL Server** (1433) for TDS 7.x PRELOGIN, **MySQL** (3306) for its classic protocol greeting, or **PostgreSQL** (5432) for SSL negotiation. Adjust the port for your instance. These checks run without credentials or SQL queries. **Test grab** shows the database version for SQL Server and MySQL, or TLS availability for PostgreSQL. The same response text is available to some, all, and regex matching. SQL Server listeners that require TLS-first TDS 8.0 need a different probe.
 
 ## Configure checks
 
-Each endpoint has one **Host**, entered once and shared by all of its port checks. A TCP check then needs only its port; an HTTP or HTTPS check needs its protocol, an optional port and a path; a DNS check needs the name to look up. Settings moves checks saved with their own address onto the endpoint host when they agree; a check that names a different address keeps it as a host override. In TOML, set `host` on the [[device]] and give checks `port`, or `scheme`, `port` and `path`; a check may still carry its own `host` or `url`. Copy a [[device]] section with its nested [[device.check]] entries for each additional port. Each HTTP check issues a GET and expects an exact status, plus an optional case-sensitive UTF-8 substring in the first MiB of the body. Redirects are evaluated as returned. Each TCP check opens a connection, optionally sends a UTF-8 string (for example send = "PING\u005cr\u005cn" in TOML), and optionally waits for literal text in the first MiB of the response. Each DNS check (type = "dns") sends one query for `name` to the endpoint host, which must be the DNS server, on `port` (default 53) for `record` (A by default; also AAAA, CNAME, MX, NS, PTR, SOA, SRV or TXT). It passes when the server replies without an error code and with at least one answer record, so choose a name that server can resolve. The query goes over UDP, is resent each second until the timeout, and switches to TCP if the reply is truncated. A response rule matches against the answers written one per line, for example `example.com A 192.0.2.7`. Omit contains for status-only, connect-only or any-answer monitoring. Each probe has its own timeout_seconds, measured from the moment the probe starts work. A probe that cannot run, for example because of a malformed hostname, counts as a failed check. No proxy is used.
+Enter the **Hostname** once for the endpoint. Each check uses that address unless it has its own override.
+
+| Check | Enter | Typical pass condition |
+| --- | --- | --- |
+| HTTP or HTTPS | Protocol, path, optional port and expected status | The status matches and any response rule passes. |
+| TCP | Service port and optional request or preset | The service accepts the connection and satisfies any handshake and response rules. |
+| DNS | Query name and record type | The monitored DNS server returns an answer without an error. |
+
+In TOML, set `host` on `[[device]]`. Add a nested `[[device.check]]` for each service on that device. A check can supply its own `host` or `url`. The editor preserves overrides that differ from the endpoint address.
+
+By default, each HTTP check issues a GET and expects an exact status, plus an optional case-sensitive UTF-8 substring in the first MiB of the body. Redirects are evaluated as returned.
+
+Each TCP check opens a connection, optionally sends a UTF-8 string (for example send = "PING\u005cr\u005cn" in TOML), and optionally waits for literal text in the first MiB of the response.
+
+Each DNS check (type = "dns") sends one query for `name` to the endpoint host, which must be the DNS server, on `port` (default 53) for `record` (A by default, also AAAA, CNAME, MX, NS, PTR, SOA, SRV or TXT). It passes when the server replies without an error code and with at least one answer record, so choose a name that server can resolve. The query goes over UDP, is resent each second until the timeout, and switches to TCP if the reply is truncated. A response rule matches against the answers written one per line, for example `example.com A 192.0.2.7`. Omit contains for status-only, connect-only or any-answer monitoring. Each probe has its own timeout_seconds, measured from the moment the probe starts work. A probe that cannot run, for example because of a malformed hostname, counts as a failed check. No proxy is used.
+
+### Failure timing
 
 Checks run in configuration order. Each device sleeps interval_seconds after completing a round. A round fails if any required check fails. The first failed round starts failure_seconds. A passing round clears that timer. A cycle is eligible on the first subsequent failed round at or beyond the threshold. Checks are sampled, so timing depends on poll interval and probe duration. A different check can fail on each round and still keep the device unhealthy.
 
 ## Recovery and restart behavior
 
-PortWatch reserves one attempt per outage in SQLite before contacting UniFi. Continuous failures, a controller timeout, or a restart after an uncertain command cannot issue another attempt for that incident. A controller refusal (HTTP 4xx, for example an invalid API key or port mapping) sent no command, so PortWatch releases the reservation, logs the status and tries again after another full failure_seconds. The service rearms after all checks pass for recovery_seconds across observed rounds. Pending failure and recovery timers restart from zero when monitoring restarts. Dry-run and live reservations are separate. Inspect the controller and logs if a live attempt fails. Restore the device manually if necessary. Preserve the state volume; deleting it discards incident history and reset suppression.
+PortWatch reserves one attempt per outage in SQLite before contacting UniFi. Continuous failures, a controller timeout, or a restart after an uncertain command cannot issue another attempt for that incident. A controller refusal (HTTP 4xx, for example an invalid API key or port mapping) sent no command, so PortWatch releases the reservation, logs the status and tries again after another full failure_seconds. The service rearms after all checks pass for recovery_seconds across observed rounds. Pending failure and recovery timers restart from zero when monitoring restarts. Dry-run and live reservations are separate. Inspect the controller and logs if a live attempt fails. Restore the device manually if necessary. Preserve the state volume. Deleting it discards incident history and reset suppression.
 
 ## Development
 
@@ -141,10 +194,10 @@ Python 3.11+ with the standard library. Run `python -m unittest -v` from the rep
 
 The repository is laid out so the image build copies one directory:
 
-- `app/` holds the service modules and, under `app/static/`, the console pages and stylesheet. The Dockerfile copies it with `VERSION` to `/app`; nothing else enters the image.
+- `app/` holds the service modules and, under `app/static/`, the console pages and stylesheet. The Dockerfile copies it with `VERSION` to `/app`. Nothing else enters the image.
 - `tests/` holds the unit tests and their fixtures. `tools/` holds the version check and the CI scripts that drive a running Compose stack.
 - `Dockerfile`, `compose.yaml`, `compose.ipv4.yaml`, `.env.sample` and `watch.toml` stay at the root, where `docker compose` expects them.
 
-The image reports its own health by requesting the sign-in page; `docker compose ps` shows the result.
+The image reports its own health by requesting the sign-in page. `docker compose ps` shows the result.
 
 [UniFi Network API reference](https://developer.ui.com/network/v10.0.162)

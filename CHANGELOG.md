@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.7.3
+
+1. Refresh the README and console screenshots with a dry-run walkthrough, failure diagnosis and endpoint settings. [PR #35](https://github.com/StealthCat/PortWatch/pull/35)
+
 ## 1.7.2
 
 1. Update the Alpine container to Python 3.15 and refresh the pinned checkout, Python setup, artifact upload and zizmor tooling. [PR #34](https://github.com/StealthCat/PortWatch/pull/34)
