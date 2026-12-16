@@ -59,7 +59,7 @@ class Dashboard:
                     rule = c["match"]
                     expected += " + " + rule["mode"] + ": " + " | ".join(rule["patterns"])
                 checks.append(dict(name=name, label=label, expected=expected, result="Pending"))
-            self.devices[device["name"]] = dict(name=device["name"], site=device["site_id"], switch=device["switch_id"],
+            self.devices[device["name"]] = dict(name=device["name"], icon=device.get("icon"), site=device["site_id"], switch=device["switch_id"],
                 port=device["port"], threshold=device["failure_seconds"], since=None, reserved=False,
                 status="Pending", resets_enabled=device.get("enabled", True), checks=checks, events=[])
             mark = self.fingerprints[device["name"]] = fingerprint(device)
@@ -96,7 +96,7 @@ class Dashboard:
                 messages.append(action)
             now = time.time()
             events = [(now, msg) for msg in reversed(messages)] + device["events"]
-            device.update(events=events[:40], since=since, reserved=reserved,
+            device.update(checked=now, events=events[:40], since=since, reserved=reserved,
                           status="Healthy" if all(r == "ok" for r in results) else "Failing")
 
     # Caddy and published Docker ports reach the dashboard over the container network.
@@ -139,11 +139,13 @@ class Dashboard:
                         self.send_header("Location","/login")
                         self.end_headers()
                     return
-                if self.path not in ("/login","/","/api/status") and role != ("admin",):
+                if self.path not in ("/login","/","/api/status","/icons.js") and role != ("admin",):
                     self.send_error(403)
                     return
                 if self.path == "/login":
                     data, content_type = (STATIC / "login.html").read_bytes(), "text/html; charset=utf-8"
+                elif self.path == "/icons.js":
+                    data, content_type = (STATIC / "icons.js").read_bytes(), "application/javascript"
                 elif self.path == "/settings.js":
                     data, content_type = (STATIC / "settings.js").read_bytes(), "application/javascript"
                 elif self.path == "/api/settings/summary":
@@ -184,7 +186,7 @@ class Dashboard:
                 elif self.path == "/api/status":
                     with dashboard.lock:
                         data = json.dumps(dict(admin=role==("admin",), unifi=dashboard.integrations.health, version=VERSION, dry_run=dashboard.dry_run,
-                            now=time.time(), devices=[dict(d,location=dashboard.integrations.inventory.locations.get((d["site"],d["switch"],d["port"]))) for d in dashboard.devices.values()])).encode()
+                            now=time.time(), devices=[dict(d,mapping=dashboard.integrations.inventory.mapping.get((d["site"],d["switch"],d["port"])),location=dashboard.integrations.inventory.locations.get((d["site"],d["switch"],d["port"]))) for d in dashboard.devices.values()])).encode()
                     content_type = "application/json"
                 else:
                     self.send_error(404)
@@ -203,7 +205,7 @@ class Dashboard:
                 return True
 
             def do_POST(self):
-                if self.path not in ("/api/tls", "/api/settings", "/api/grab", "/api/network", "/api/login", "/api/logout", "/api/users", "/api/pushover", "/api/controller/test"):
+                if self.path not in ("/api/tls", "/api/settings", "/api/grab", "/api/network", "/api/login", "/api/logout", "/api/users", "/api/pushover", "/api/pushover/test", "/api/controller/test"):
                     self.send_error(404)
                     return
                 if self.path not in ("/api/login","/api/logout") and not self.authorize():
@@ -237,6 +239,10 @@ class Dashboard:
                     if self.path == "/api/users":
                         users.change(payload)
                         self.reply(users.users())
+                        return
+                    if self.path == "/api/pushover/test":
+                        dashboard.integrations.test_push(payload)
+                        self.reply(dict(accepted=True))
                         return
                     if self.path == "/api/pushover":
                         dashboard.integrations.save(payload)

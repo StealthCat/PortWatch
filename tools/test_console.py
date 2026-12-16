@@ -208,6 +208,13 @@ with sync_playwright() as pw:
     page.once("dialog",lambda dialog:dialog.accept())
     page.get_by_role("button",name="Discard draft").click()
     assert menu_names()==["Alpha","Beta","rack 2"] and len(writes)==2
+    # Intercept delivery; tests must never contact Pushover.
+    page.route("**/api/pushover/test", lambda route: route.fulfill(json={"accepted": True}))
+    page.goto(base+"/settings/accounts")
+    page.get_by_label("Application token").fill("example")
+    page.get_by_role("button", name="Send test notification").click()
+    page.get_by_text("Pushover accepted", exact=False).wait_for()
+    assert page.get_by_label("Application token").input_value()=="example"
     # Exercise live dashboard transitions using local browser fixtures only.
     checks = [dict(name="TCP :22",label="TCP 22",expected="Connected",result="ok"),
               dict(name="DNS A resolver.example.test",label="DNS A",expected="Answered",result="timeout"),
@@ -243,6 +250,11 @@ with sync_playwright() as pw:
         page.get_by_role("button", name="Spare", exact=False).click()
         assert pills.locator(".check-label").all_text_contents()==["TCP 22"]
         assert page.locator("#checks .check-pill").count()==1
+    page.get_by_role("button", name="Failing 2").click()
+    assert menu.locator("button").count()==2
+    page.get_by_label("Search endpoints").fill("missing")
+    page.get_by_role("button", name="Clear filters").click()
+    page.get_by_role("button", name="Spare", exact=False).click()
     endpoint.focus()
     fixture["devices"].append(dict(device,name="Annex"))
     checks[1]["result"]="ok"

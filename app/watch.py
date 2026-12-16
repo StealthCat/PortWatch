@@ -134,10 +134,14 @@ def validate(cfg):
     devices = [] if cfg.get("device") == [] else tables(cfg, "device", "configuration", "device")
     for number, d in enumerate(devices, 1):
         where = f"device {number}"
-        fields(d, "name enabled host site_id switch_id port interval_seconds failure_seconds recovery_seconds check")
+        fields(d, "name icon enabled host site_id switch_id port interval_seconds failure_seconds recovery_seconds check")
         if not need(d, "name", str, where).strip():
             raise ValueError(f"{where}: name cannot be blank")
         where = f"device {d['name']!r}"
+        if "icon" in d and need(d, "icon", str, where) not in (
+                "disk", "container", "home", "radio", "wifi", "server", "cube",
+                "network", "camera", "media", "door", "tool"):
+            raise ValueError(f"{where}: unknown endpoint icon")
         if "enabled" in d:
             need(d, "enabled", bool, where)
         if "host" in d:
@@ -193,7 +197,8 @@ def resolve_check(c, host=None):
 
 
 def fingerprint(d):
-    """Identify an endpoint by its whole definition, so any edit to it counts as a change."""
+    """Cosmetic icon edits must not reset monitoring history or countdowns."""
+    d = {k: v for k, v in d.items() if k != "icon"}
     return hashlib.sha256(json.dumps(d, sort_keys=True).encode()).hexdigest()
 
 

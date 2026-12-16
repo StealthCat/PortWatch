@@ -1,4 +1,4 @@
-<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Settings · PortWatch</title><link rel="stylesheet" href="/console.css"><body class="settings"><header><a class="brand" href="/" aria-label="PortWatch dashboard"><i aria-hidden="true"></i>Port<span>Watch</span></a><a class="back" href="/">← Overview</a></header><main hidden id="main"><h1>Settings</h1><nav class="settings-tabs" aria-label="Settings"><button data-tab="endpoints">Endpoints</button><button data-tab="controller">UniFi & monitoring</button><button data-tab="network">Network</button><a href="/settings/accounts">Users & notifications</a><a href="/settings/tls">Certificates</a></nav><script src="/settings.js"></script>
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Settings · PortWatch</title><link rel="stylesheet" href="/console.css"><body class="settings"><header><a class="brand" href="/" aria-label="PortWatch dashboard"><i aria-hidden="true"></i>Port<span>Watch</span></a><a class="back" href="/">← Overview</a></header><main hidden id="main"><h1>Settings</h1><nav class="settings-tabs" aria-label="Settings"><button data-tab="endpoints">Endpoints</button><button data-tab="controller">UniFi & monitoring</button><button data-tab="network">Network</button><a href="/settings/accounts">Users & notifications</a><a href="/settings/tls">Certificates</a></nav><script src="/icons.js"></script><script src="/settings.js"></script>
 <p class="settings-notice" id="message" role="status" aria-live="polite" aria-atomic="true"></p>
 <section id="endpoints" class="endpoint-layout">
  <aside class="directory">
@@ -325,7 +325,7 @@ function drawMenu(){
   meta.className="sr-only";
   item.title=meta.textContent;
   const dot=node("span");dot.className="dot";dot.role="img";
-  item.append(settingsUI.deviceIcon(d.name),node("strong",d.name||"Unnamed endpoint"),meta,dot);
+  item.append(settingsUI.deviceIcon(d.name,d.icon),node("strong",d.name||"Unnamed endpoint"),meta,dot);
   if(isDirty(d)){item.classList.add("draft");meta.append(saved.has(d)?" · Unsaved changes":" · New endpoint")}
   item.onclick=()=>{selected=i;msg("");draw()};menu.append(item)});
  if(!menu.children.length&&ordered.length)menu.append(node("small","No matching endpoints"));
@@ -339,7 +339,16 @@ function draw(){
  const save=button("Save changes",guarded(()=>saveEndpoint(d)),"primary");save.id="saveEndpoint";save.hidden=!isDirty(d);
  const title=node("h3",d.name||"Unnamed endpoint");title.id="editorTitle";
  const badge=node("span");badge.id="endpointHealth";
- heading.append(title,badge);list.append(heading,g);
+ const picker=node("select");picker.className="icon-picker";
+ picker.setAttribute("aria-label","Endpoint icon");
+ picker.add(new Option("Automatic icon",""));
+ for(const [key,label] of Object.entries(artwork.types))picker.add(new Option(label,key));
+ picker.value=d.icon||"";
+ picker.onchange=()=>{
+  if(picker.value)d.icon=picker.value;else delete d.icon;
+  changed();drawMenu();
+ };
+ heading.append(title,badge,picker);list.append(heading,g);
  field(g,d,"name","Endpoint name",{onchange:()=>{title.textContent=d.name||"Unnamed endpoint"}});field(g,d,"host","Hostname",{placeholder:"camera.lan or 192.168.1.20"});
  const enabledLabel=node("label"),enabled=node("input");enabled.type="checkbox";enabled.checked=d.enabled!==false;
  enabled.onchange=()=>{d.enabled=enabled.checked;changed();drawMenu()};
