@@ -63,10 +63,11 @@ details.check>summary,details.timing>summary{overflow-wrap:anywhere}details.timi
 .check-pill[data-state=passed]{color:#a3edd1;background:#203e34;border-color:#41745e}
 .check-pill[data-state=failed]{color:#ffc0ba;background:#492c30;border-color:#985a5d}
 .check-label{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.check-icon{font-weight:750}
+.check-icon{display:inline-flex;flex:none}
+.check-icon svg{width:1em;height:1em;stroke-width:2.6}
 .sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
-.health-table th:last-child{width:7rem}.health-table td{vertical-align:top}
-.check-reason{display:block;line-height:1.35;margin-top:5px;color:#ffc0ba}
+.health-table th:last-child{width:clamp(7rem,30%,12rem)}.health-table td{vertical-align:top}
+.check-reason{display:block;line-height:1.35;margin-top:5px;color:var(--muted)}
 @media(max-width:620px){
  .health-table thead{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
  .health-table tbody{display:block}
@@ -252,6 +253,7 @@ body:has(.settings-tabs,.metrics) button.primary:hover{background:#adfbff}
 #devices button:focus-visible{outline-offset:-4px}
 #devices button[aria-pressed=true]{background:var(--selected);box-shadow:inset 3px 0 var(--accent)}
 #devices .check-pill{padding:0;border:none;background:none}
+#devices .check-icon svg{display:none}
 #devices .check-icon{background:currentColor;width:12px;height:12px;border-radius:50%;color:var(--pending);font-size:0}
 #devices [data-state=passed] .check-icon{color:var(--green)}
 #devices [data-state=failed] .check-icon{color:var(--red)}
@@ -302,13 +304,15 @@ dd{margin:0;font-size:18px;font-weight:550}
  #detail .row{gap:8px}
 }
 
-#checks .check-pill{background:transparent;border:0;padding:0;font-size:inherit}
-#checks [data-state=passed]{color:var(--green)}
-#checks .check-icon,#events .success{display:inline-grid;place-items:center;width:1.25em;height:1.25em;border-radius:50%;border:1.5px solid;line-height:1}
+#checks .check-pill{gap:.38em;padding:.18em .65em .18em .48em;font-size:.88em;vertical-align:middle}
+#checks [data-state=passed]{color:var(--green);background:#173b32;border-color:#306552}
+#checks [data-state=failed]{background:#402b31;border-color:#75454c}
+#checks .check-icon svg,#events .success{width:1.1em;height:1.1em;stroke-width:2.8}
+#events .success{align-self:center}
 #checks .check-name{font-weight:600}
 @media(min-width:1200px){
  .overview #detail,.overview #events time,.overview .tools :is(a,button){font-size:clamp(16px,1.17vw,19px)}
  .overview .health-table th{font-size:17px}
- .overview .health-table th:last-child{width:20%}
+ .overview .health-table th:last-child{width:clamp(7.5rem,30%,13rem)}
  .overview #detail #checked{font-size:17px}
 }
