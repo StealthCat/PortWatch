@@ -1,6 +1,22 @@
-<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Overview · PortWatch</title><link rel="stylesheet" href="/console.css"><body class="overview"><header><a class="brand" href="/" aria-label="PortWatch dashboard"><i aria-hidden="true"></i>Port<span>Watch</span></a><small id="version"></small><div class="tools"><a href="/settings">Settings</a><button id="logout">Sign out</button></div></header><main><div class="page-title"><h1>Network overview</h1><span class="badge" id="mode">Connecting</span></div><p id="notice" role="status"></p>
-<div class="metrics"><div><small>Endpoints</small><strong id="total">—</strong></div><div><small>Healthy</small><strong id="online">—</strong></div><div><small>Failing</small><strong id="offline">—</strong></div><div><small>Controller</small><strong id="unifi">UniFi</strong><a class="metric-link" id="controllerLink" href="/settings#controller" hidden>Controller settings</a></div></div>
-<div class="console-grid"><aside id="endpointNav" hidden><h2>Endpoints</h2><nav id="devices" aria-label="Endpoints"></nav></aside><section id="empty" class="empty" hidden><div class="equipment" aria-hidden="true"><div class="switch"><div class="face"><i class="screw"></i><i class="symbol"></i><div class="ports"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div><i class="vent"></i><i class="screw"></i></div></div></div><h2>No endpoints configured</h2><a class="button" id="setup" href="/settings#new-endpoint">Add an endpoint</a></section><article id="detail"><section class="hero"><div class="ring" id="ring"><div class="dial"><strong id="value">—</strong><small id="legend"></small></div></div><div class="endpoint-summary"><h2 id="title">Waiting for monitor</h2><span id="status"></span><div id="summaryChecks" class="check-pills" role="group" aria-label="Individual check results"></div><p id="target"></p><small id="windowSize"></small></div></section><section><h2>Health checks</h2><table class="health-table" aria-label="Health checks"><thead><tr><th>Check</th><th>Expected</th><th>Latest</th></tr></thead><tbody id="checks"></tbody></table></section><section><h2>Recent activity</h2><ul id="events"></ul></section></article></div></main><script>
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Overview · PortWatch</title><link rel="stylesheet" href="/console.css"><body class="overview"><script src="/icons.js"></script><header><a class="brand" href="/" aria-label="PortWatch dashboard"><i aria-hidden="true"></i>Port<span>Watch</span></a><small id="version"></small><div class="tools"><a href="/settings">Settings</a><button id="logout">Sign out</button></div></header><main><div class="page-title"><h1>Network overview</h1></div><p id="notice" role="status"></p>
+<div class="metrics">
+ <button data-filter="" aria-pressed="true"><small>Endpoints</small><strong id="total">—</strong></button>
+ <button data-filter="Healthy" aria-pressed="false"><small>Healthy</small><strong id="online">—</strong></button>
+ <button data-filter="Failing" aria-pressed="false"><small>Failing</small><strong id="offline">—</strong></button>
+ <div><small>UniFi controller</small><strong id="unifi">—</strong><a class="metric-link" id="controllerLink" href="/settings#controller" hidden>Controller settings</a></div>
+ <div><small>Operating mode</small><strong id="mode">Connecting</strong></div>
+</div>
+<div class="console-grid"><aside id="endpointNav" class="directory" hidden><h2>Endpoints</h2>
+<div class="search"><input type="search" id="filter" placeholder="Search endpoints" aria-label="Search endpoints"></div><nav id="devices" aria-label="Endpoints"></nav></aside><section id="empty" class="empty" hidden><div class="equipment" aria-hidden="true"><div class="switch"><div class="face"><i class="screw"></i><i class="symbol"></i><div class="ports"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div><i class="vent"></i><i class="screw"></i></div></div></div><h2>No endpoints configured</h2><a class="button" id="setup" href="/settings#new-endpoint">Add an endpoint</a></section><section id="noMatch" hidden><h2>No matching endpoints</h2><button id="clear">Clear filters</button></section>
+<article id="detail" hidden>
+ <section class="hero">
+  <div class="row"><h2 id="title"></h2><span id="status"></span><small id="checked"></small></div>
+  <dl id="target"></dl>
+  <div class="row policy"><span id="automatic"></span><span id="windowSize"></span></div>
+  <div id="countdown"><strong id="value"></strong> <span id="legend"></span></div>
+  <div id="summaryChecks" class="check-pills sr-only" role="group" aria-label="Individual check results"></div>
+ </section>
+ <section><h2>Health checks</h2><table class="health-table" aria-label="Health checks"><thead><tr><th>Service</th><th>Expected response</th><th>Latest</th></tr></thead><tbody id="checks"></tbody></table></section><section><h2>Recent activity</h2><ul id="events"></ul></section></article></div></main><script>
 const el=id=>document.getElementById(id);
 function node(tag,text,cls){const n=document.createElement(tag);n.textContent=text;if(cls)n.className=cls;return n}
 function resultPill(state,label){
@@ -19,17 +35,54 @@ function checkPill(check, compact){
  return pill;
 }
 function renderEndpoint(button,device){
- if(button.rendered===device.status)return;
+ if(button.rendered===device.status&&button.icon===device.icon)return;
+ button.icon=device.icon;
  button.rendered=device.status;
  const state={Healthy:"passed",Failing:"failed"}[device.status]||"pending";
  const label={passed:"Pass",failed:"Fail",pending:"Pending"}[state];
- button.replaceChildren(node("span",device.name),resultPill(state,label));
+ const pill=resultPill(state,label);
+ pill.title=device.status;
+ button.replaceChildren(artwork.deviceIcon(device.name,device.icon),node("span",device.name),pill);
 }
-let selected,snapshot;
+let selected,snapshot,filter="";
+const filters=document.querySelectorAll("[data-filter]");
+for(const button of filters)button.onclick=()=>{
+ filter=filter===button.dataset.filter?"":button.dataset.filter;
+ if(snapshot)paint();
+};
+el("clear").onclick=()=>{el("filter").value="";filter="";paint();el("filter").focus()};
+el("filter").oninput=()=>{if(snapshot)paint()};
+el("filter").before(artwork.icon("search"));
+document.querySelector(".tools a").prepend(artwork.icon("gear"));
+el("logout").prepend(artwork.icon("exit"));
+document.querySelectorAll(".metrics > *").forEach((element,i)=>{
+ element.prepend(artwork.icon(["monitor","pulse","warning","server","sliders"][i]));
+});
+function service(check){
+ if(/^TCP :22$/.test(check.name)&&/ssh/i.test(check.expected))return "SSH banner";
+ if(check.expected.startsWith("Protocol handshake"))return check.name.split(" :")[0]+" handshake";
+ return check.name;
+}
+function showMapping(d){
+ const target=el("target");
+ target.replaceChildren();
+ for(const [label,value] of [["Site",d.mapping?.site||d.site],["Switch",d.mapping?.switch||d.switch],["PoE port",d.port?"Port "+d.port:"—"]]){
+  const cell=node("div","");
+  cell.append(node("dt",label),node("dd",value||"—"));
+  target.append(cell);
+ }
+ if(d.location){
+  const note=node("small",d.mapping?.attachment||d.location);
+  note.title=d.location;target.lastChild.append(note);
+ }
+}
 const endpointNames=new Intl.Collator(undefined,{sensitivity:"base",numeric:true});
 el("logout").onclick=async()=>{await fetch("/api/logout",{method:"POST",headers:{"Content-Type":"application/json"},body:"{}"});location.replace("/login")};
 function paint(){
- el("unifi").textContent="UniFi · "+snapshot.unifi.state;
+ el("unifi").textContent=snapshot.unifi.state;
+ el("mode").textContent=snapshot.dry_run?"Dry run":"Live";
+ for(const button of filters)button.setAttribute("aria-pressed",button.dataset.filter===filter);
+ el("noMatch").hidden=true;
  el("unifi").title=snapshot.unifi.checked?"Last checked "+new Date(snapshot.unifi.checked*1000).toLocaleString():"";
  document.querySelector('a[href="/settings"]').hidden=!snapshot.admin;
  el("version").textContent="v"+snapshot.version;
@@ -44,41 +97,57 @@ function paint(){
  el("controllerLink").hidden=!snapshot.admin||snapshot.unifi.state==="Up";
  el("empty").hidden=!!snapshot.devices.length;
  el("setup").hidden=!snapshot.admin;
- if(!snapshot.devices.length){el("devices").replaceChildren();el("title").textContent="No endpoints configured";el("checks").replaceChildren();el("events").replaceChildren();el("mode").textContent=snapshot.dry_run?"Dry run":"Live";return}
- const d=snapshot.devices.find(item=>item.name===selected)||snapshot.devices[0];selected=d.name;
- el("mode").textContent=snapshot.dry_run?"Dry run":"Live";el("version").textContent="v"+snapshot.version;
+ if(!snapshot.devices.length){el("devices").replaceChildren();el("title").textContent="No endpoints configured";el("checks").replaceChildren();el("events").replaceChildren();return}
+ const query=el("filter").value.trim().toLowerCase();
+ const matches=snapshot.devices.filter(d=>(!filter||d.status===filter)&&d.name.toLowerCase().includes(query));
+ const d=matches.find(item=>item.name===selected)||matches[0];
+ el("noMatch").hidden=!!d;el("detail").hidden=!d;
+ if(!d){el("devices").replaceChildren();return}
+ selected=d.name;
+
  const nav=el("devices");
- for(const b of Array.from(nav.children)){if(!snapshot.devices.some(d=>d.name===b.dataset.name))b.remove()}
- for(const [index,item] of snapshot.devices.entries()){
+ for(const b of Array.from(nav.children)){if(!matches.some(d=>d.name===b.dataset.name))b.remove()}
+ for(const [index,item] of matches.entries()){
   let b=Array.from(nav.children).find(n=>n.dataset.name===item.name);
   if(!b){b=node("button","");b.dataset.name=item.name;b.onclick=()=>{selected=item.name;paint()}}
   if(nav.children[index]!==b)nav.insertBefore(b,nav.children[index]||null);
   renderEndpoint(b,item);b.setAttribute("aria-pressed",item.name===selected)
  }
- el("title").textContent=d.name;el("status").replaceChildren(node("span",d.status,"badge "+d.status));
+ el("title").replaceChildren(artwork.deviceIcon(d.name,d.icon),document.createTextNode(d.name));
+ el("checked").textContent=d.checked?"Last checked "+new Date(d.checked*1000).toLocaleTimeString():"Awaiting next check";
+ el("status").replaceChildren(node("span",d.status,"badge "+d.status));
  el("summaryChecks").replaceChildren(...d.checks.map(c=>checkPill(c,true)));
- el("target").textContent=d.location||("Switch "+d.switch+" / Port "+d.port);
+ showMapping(d);
  const elapsed=d.since===null?0:Math.max(0,snapshot.now-d.since);
  const monitorOnly=d.resets_enabled===false;
  const held=!monitorOnly&&d.reserved;
  const pending=!monitorOnly&&d.status==="Failing"&&!held;
- el("ring").style.setProperty("--arc",(pending?Math.min(100,elapsed/d.threshold*100):d.status==="Pending"?0:100)+"%");
- el("value").textContent=pending?Math.max(0,Math.ceil(d.threshold-elapsed))+"s":held?"Held":d.status==="Healthy"?"OK":d.status==="Failing"?"Fail":"-";
+ el("countdown").hidden=!held&&d.status!=="Failing";
+  el("value").textContent=pending?Math.max(0,Math.ceil(d.threshold-elapsed))+"s":held?"Held":d.status==="Healthy"?"OK":d.status==="Failing"?"Fail":"-";
  el("legend").textContent=monitorOnly?"monitor only":pending?"until threshold":held?"cycle reserved":"monitor";
- el("windowSize").textContent=monitorOnly?"Automatic PoE resets off":"Failure window · "+d.threshold+"s";
+ el("automatic").replaceChildren(artwork.icon("bolt"),document.createTextNode(monitorOnly?"Automatic PoE resets off":snapshot.dry_run?"Dry run · no live resets":"Automatic resets enabled"));
+ el("windowSize").replaceChildren(artwork.icon("clock"),document.createTextNode("Failure window "+d.threshold+"s"));
  el("checks").replaceChildren(...d.checks.map(c=>{
   const row=node("tr",""),latest=node("td","","check-latest");
   latest.append(checkPill(c,false));
   if(c.result&&c.result!=="ok"&&c.result!=="Pending")latest.append(node("small",c.result,"check-reason"));
-  row.append(node("td",c.name,"check-name"),node("td",c.expected,"check-expected"),latest);
+  const name=node("td",service(c),"check-name");
+  if(c.label&&c.label!==c.name)name.append(node("small",c.expected.startsWith("Protocol handshake")?"TCP "+c.name.split(" :").pop():c.label));
+  const expected=node("td",c.expected.replace(/^Connected \+ some: /,"Contains ").replace(" + some: "," · contains "),"check-expected");
+  expected.title=c.expected;
+  row.append(name,expected,latest);
   return row;
  }));
  const today=new Date(snapshot.now*1000).toDateString();
  el("events").replaceChildren(...d.events.map(([at,msg])=>{
   const row=node("li",""),date=new Date(at*1000);
   const time=node("time",date.toDateString()===today?date.toLocaleTimeString():date.toLocaleString());
-  time.dateTime=date.toISOString();row.append(time,document.createTextNode(msg));return row;
+  time.dateTime=date.toISOString();const passed=msg.endsWith(" · ok");
+  const check=d.checks.find(c=>msg===c.name+" · ok");
+  const marker=node("span",passed?"✓":"•");marker.className=passed?"success":"";
+  row.append(marker,time,node("span",passed&&check?service(check)+" passed":msg));return row;
  }));
+ if(!d.events.length)el("events").append(node("li","No recent activity"));
 }
 async function refresh(){
  try{const r=await fetch("/api/status",{signal:AbortSignal.timeout(8000)});if(r.status===401){location.replace("/login");return}if(!r.ok)throw Error();snapshot=await r.json();

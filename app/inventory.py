@@ -38,6 +38,7 @@ class Inventory:
         self.key = key
         self.opener = opener or client
         self.locations = {}
+        self.mapping = {}
         self.port_names = {}
         self.snapshot = dict(sites=[], checked=None, status="Loading" if base and key else "Configure UniFi first")
 
@@ -114,13 +115,16 @@ class Inventory:
                     if any(p["poe"] for p in ports):
                         switches.append(dict(id=device["id"],name=detail.get("name") or device.get("name") or mac,ports=ports))
             locations={}
+            mapping={}
             for s in sites:
                 for sw in s["switches"]:
                     for p in sw["ports"]:
                         # With nothing reported on the port, fall back to the name configured for it.
                         named=p["name"] if p["name"]!=f'Port {p["idx"]}' else ""
                         attachment=", ".join(p["clients"]) or named or "Attachment unreported"
+                        mapping[s["id"],sw["id"],p["idx"]]=dict(site=s["name"],switch=sw["name"],attachment=attachment)
                         locations[s["id"],sw["id"],p["idx"]]=f'{s["name"]} / {sw["name"]} / Port {p["idx"]} · {attachment}'
+            self.mapping=mapping
             self.locations=locations
             self.snapshot=dict(sites=sites,checked=time.time(),status="Client mapping limited" if partial else "Updated")
         except (OSError, http.client.HTTPException, ValueError, KeyError, TypeError) as exc:

@@ -14,6 +14,10 @@ Select an endpoint to see which checks passed, failed, or are still pending. In 
 
 To monitor an endpoint without automatically rebooting it, select it in **Settings → Endpoints**, clear **Allow automatic PoE resets**, and click **Save** in that endpoint’s editor. Checks, dashboard results, and configured failure notifications continue. The endpoint summary shows **Automatic PoE resets off**. Re-enabling resets starts a fresh failure window. Existing PoE incident reservations still require healthy recovery before another reset. In TOML, `enabled = false` under `[[device]]` selects monitor-only behavior. Previously disabled endpoints adopt this behavior on upgrade.
 
+Use **Healthy** or **Failing** on Network overview to filter the endpoint list. Search narrows the selected group. Choose **Endpoints** for all statuses. Icons are inferred from endpoint names. Override the icon in **Settings → Endpoints** and save that endpoint to use the same icon on both pages.
+
+Under **Settings → Users & notifications**, **Send test notification** sends a single real Pushover message, even if automatic notifications are off. Enter draft credentials or leave either field blank to reuse its saved value. Testing does not save edits or retry failed tests. Acceptance by Pushover does not confirm receipt on a device.
+
 **Pushover** accepts an application token and user/group key. Enable notifications and choose a post-restart recovery deadline. PortWatch queues one failure alert per outage, one restart alert when UniFi accepts a live cycle, and one overdue alert on the first failing round after that deadline. A passing round clears the deadline. Dry-run simulations do not generate restart alerts. Pending messages survive restarts and retry with backoff for about a day. An alert Pushover refuses, for example because of an invalid token or user key, is dropped and reported on the notifications page. While delivery is failing the queue keeps the newest 200 alerts.
 
 ## Start in dry-run mode

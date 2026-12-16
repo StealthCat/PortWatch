@@ -16,10 +16,19 @@ QUEUE_LIMIT = 200  # Pending alerts kept while delivery is failing.
 MAX_TRIES = 30     # About a day of retries at the hourly ceiling.
 
 
+def send_push(token, user, message):
+    body = urlencode(dict(token=token, user=user, title="PortWatch", message=message[:1024])).encode()
+    with client().open(Request("https://api.pushover.net/1/messages.json", data=body), timeout=8) as res:
+        result = json.loads(res.read(65536))
+        if not isinstance(result, dict) or result.get("status") != 1:
+            raise ValueError("Delivery rejected")
+
+
 class Integrations:
     def __init__(self, path, base, key, read_ca=None):
         self.path,self.base,self.key = path,base,key
         self.health = dict(state="Checking" if key and base else "Unconfigured", checked=None)
+        self.test_lock = threading.Lock()
         self.check_requested = threading.Event()
         self.routes = controller_routes(base)
         self.resolved = self.routes[0] if len(self.routes)==1 else ""
@@ -118,6 +127,31 @@ class Integrations:
         else:
             self.health=dict(state="Unconfigured", checked=None, detail="Save a controller address and API key.")
 
+    def test_push(self, payload):
+        """Send once without saving credentials or touching the incident queue."""
+        if not self.test_lock.acquire(blocking=False):
+            raise ValueError("A Pushover test is already running.")
+        try:
+            with closing(self.db()) as db:
+                saved_token, saved_user = db.execute("SELECT token,recipient FROM push_settings").fetchone()
+            token = payload.get("token") or saved_token
+            user = payload.get("user") or saved_user
+            if any(not isinstance(x, str) or not x.strip() or len(x) > 128 for x in (token, user)):
+                raise ValueError("Enter both an application token and a user or group key, or use saved values.")
+            try:
+                send_push(token, user, "Test notification from PortWatch. No action is required.")
+            except HTTPError as exc:
+                exc.close()
+                if exc.code == 429:
+                    raise ValueError("Pushover rate limit reached. Try again later.") from None
+                if 400 <= exc.code < 500:
+                    raise ValueError("Pushover rejected the test. Check the application token and user or group key.") from None
+                raise ValueError("Pushover is unavailable. Try again later.") from None
+            except (OSError, ValueError, http.client.HTTPException):
+                raise ValueError("Pushover did not confirm the test. Check connectivity and credentials.") from None
+        finally:
+            self.test_lock.release()
+
     def deliver(self):
         with closing(self.db()) as db,db:
             row=db.execute("SELECT q.id,message,token,recipient,tries FROM push_queue q,push_settings s WHERE enabled=1 AND next<=? ORDER BY q.id LIMIT 1",(time.time(),)).fetchone()
@@ -125,10 +159,7 @@ class Integrations:
                 return
             ident,message,token,user,tries=row
             try:
-                body=urlencode(dict(token=token,user=user,title="PortWatch",message=message[:1024])).encode()
-                with client().open(Request("https://api.pushover.net/1/messages.json",data=body),timeout=8) as res:
-                    if json.loads(res.read(65536)).get("status")!=1:
-                        raise ValueError("Delivery rejected")
+                send_push(token, user, message)
             except Exception as exc:
                 # Pushover answers 4xx (other than 429) for input it will never accept, such as an
                 # invalid token or user key. Retrying those can get the client blocked.

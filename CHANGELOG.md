@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.7.0
+
+1. Refresh Network overview with interactive health filters, endpoint search and shared automatic or selectable icons. Test Pushover credentials without saving them or changing scheduled delivery. [PR #32](https://github.com/StealthCat/PortWatch/pull/32)
+
 ## 1.6.14
 
 1. Show live settings summaries and certificate expiry, search endpoints by name or host, and review or discard changes per endpoint. [PR #31](https://github.com/StealthCat/PortWatch/pull/31)
