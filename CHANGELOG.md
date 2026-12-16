@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.7.5
+
+1. Name the failing checks and their results in Pushover failure alerts, and the checks that failed in restored alerts. [PR #37](https://github.com/StealthCat/PortWatch/pull/37)
+
 ## 1.7.4
 
 1. Show the full console in all four README screenshots, including the failing camera filter and expanded MySQL check editor. [PR #36](https://github.com/StealthCat/PortWatch/pull/36)
