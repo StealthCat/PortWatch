@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.7.2
+
+1. Update the Alpine container to Python 3.15 and refresh the pinned checkout, Python setup, artifact upload and zizmor tooling. [PR #34](https://github.com/StealthCat/PortWatch/pull/34)
+
 ## 1.7.1
 
 1. Send a Pushover alert when an endpoint is restored, noting when the outage included a PoE restart. [PR #33](https://github.com/StealthCat/PortWatch/pull/33)
