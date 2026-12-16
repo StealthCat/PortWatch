@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.7.1
+
+1. Send a Pushover alert when an endpoint is restored, noting when the outage included a PoE restart. [PR #33](https://github.com/StealthCat/PortWatch/pull/33)
+
 ## 1.7.0
 
 1. Refresh Network overview with interactive health filters, endpoint search and shared automatic or selectable icons. Test Pushover credentials without saving them or changing scheduled delivery. [PR #32](https://github.com/StealthCat/PortWatch/pull/32)

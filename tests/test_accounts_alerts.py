@@ -68,6 +68,47 @@ class Features(unittest.TestCase):
                 with closing(service.db()) as db:
                     self.assertEqual(db.execute("SELECT count(*) FROM push_queue").fetchone()[0],2)
 
+    def test_recovery_is_announced_once(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path=str(Path(tmp)/"state")
+            # A database from an earlier release has no record of restarts.
+            with closing(__import__("sqlite3").connect(path)) as db, db:
+                db.execute("CREATE TABLE alert_state(endpoint TEXT PRIMARY KEY, failed INTEGER, deadline REAL)")
+                db.execute("INSERT INTO alert_state VALUES('old',1,NULL)")
+            service=Integrations(path,"","")
+            service.save(dict(enabled=True,token="app",user="user",grace=5))
+            def alerts():
+                with closing(service.db()) as db, db:
+                    rows=[r[0] for r in db.execute("SELECT message FROM push_queue ORDER BY id")]
+                    db.execute("DELETE FROM push_queue")
+                return rows
+            # Healthy from the start, and staying healthy, says nothing.
+            service.observe("t","radio",True,False)
+            service.observe("t","radio",True,False)
+            self.assertEqual(alerts(),[])
+            # Down, restarted, down past the deadline, then back: the recovery names the restart.
+            with patch("integrations.time.time",side_effect=[100,101,110,120,121]):
+                service.observe("t","radio",False,False)
+                service.observe("t","radio",False,True)
+                service.observe("t","radio",False,False)
+                service.observe("t","radio",True,False)
+                service.observe("t","radio",True,False)
+            self.assertEqual(alerts(),["radio: Endpoint check failed","radio: UniFi accepted the PoE restart",
+                                       "radio: Endpoint still down after PoE restart (5s recovery window)",
+                                       "radio: Endpoint restored after PoE restart"])
+            # An outage that clears without a restart, including after an earlier restarted one.
+            service.observe("t","radio",False,False)
+            service.observe("t","radio",True,False)
+            self.assertEqual(alerts(),["radio: Endpoint check failed","radio: Endpoint restored"])
+            # An endpoint that was already down before the upgrade is announced when it returns.
+            service.observe("old","camera",True,False)
+            self.assertEqual(alerts(),["camera: Endpoint restored"])
+            # With notifications off nothing is queued, and state is still tracked.
+            service.save(dict(enabled=False,grace=5))
+            service.observe("t","radio",False,False)
+            service.observe("t","radio",True,False)
+            self.assertEqual(alerts(),[])
+
     def test_login_throttle_is_per_source(self):
         with tempfile.TemporaryDirectory() as tmp:
             users = Accounts(Path(tmp) / "state")
