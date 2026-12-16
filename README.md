@@ -4,7 +4,7 @@ PortWatch checks the services running on devices powered by UniFi switches. If a
 
 [Quick start](#start-in-dry-run-mode) · [Investigate a failure](#investigate-a-failure) · [Configure checks](#configure-checks) · [Notifications](#pushover-notifications) · [HTTPS](#caddy-and-certificates) · [Recovery](#recovery-and-restart-behavior)
 
-![Network overview in dry run with eight healthy endpoints, one failing camera and two passing database checks](docs/screenshots/network-overview.png)
+![Network overview in dry run with eight healthy endpoints, one failing camera and two passing database checks](docs/screenshots/overview-v1.7.4.png)
 
 The screenshots use sample devices. The database passes both its SSH and MySQL checks. To find the one device that needs attention, select **Failing**.
 
@@ -47,7 +47,7 @@ New deployments start with zero endpoints. **Settings → UniFi & monitoring** c
 
 On **Network overview**, choose **Failing** and select the device. Search filters the current list by endpoint name. Clear the search and select **Endpoints** to see every status.
 
-![Front camera returning HTTP 503 instead of 200 with 112 seconds left in the failure window](docs/screenshots/health-checks.png)
+![Network overview filtered to the failing Front camera returning HTTP 503 instead of 200 with 112 seconds left in the failure window](docs/screenshots/failure-v1.7.4.png)
 
 The camera on port 4 returned **503**. Its check expects **200**. The countdown shows how long remains before a failed round can trigger a reset. A passing round clears the timer. In dry run the camera stays powered.
 
@@ -55,7 +55,7 @@ The camera on port 4 returned **503**. Its check expects **200**. The countdown 
 
 In **Settings → Endpoints**, search by name or host. Select a device to review its switch port, checks and timing. The icon defaults to one inferred from the name. Choose another icon here to change it on both pages.
 
-![Endpoint settings showing the Database host, switch port, automatic reset control and two health checks](docs/screenshots/endpoints.png)
+![Endpoint settings showing the Database host, switch port, automatic reset control and two health checks](docs/screenshots/endpoints-v1.7.4.png)
 
 | Goal | Action |
 | --- | --- |
@@ -150,7 +150,7 @@ Back up the state volume as sensitive data. To revert to TOML and environment cr
 
 The MySQL preset fills in port 3306 and reads the server greeting. For a nonstandard instance, edit **Service port**. Use **Test grab** to inspect the reply before choosing a response pattern.
 
-![MySQL port check editor with a five-second timeout, a response pattern, and the Test grab button](docs/screenshots/configure-check.png)
+![Database endpoint settings with the expanded MySQL port check editor with a five-second timeout, a response pattern, and the Test grab button](docs/screenshots/mysql-v1.7.4.png)
 
 Save the controller address and key first. Under **UniFi & monitoring → Controller certificate trust**, choose **Use saved ACME root CA** when both services use the same issuer. This follows CA replacements under **Certificates**. For a separate issuer, select **Upload a CA certificate**, choose its PEM certificate or CA bundle, then save. Choose **System trust store** to remove custom trust. The controller address must match a DNS name or IP address on its certificate. For discovery diagnostics, run `docker compose logs --since=10m -f portwatch` and click **Test connection**. Each failed discovery lists the attempted routes and their DNS, TCP, TLS, HTTP, or response-format errors. Inventory errors are logged separately when discovery succeeds. PortWatch polls UniFi inventory at startup and every minute after a poll completes. In Settings → Endpoints select a site, switch and physical PoE port by name. The port menu includes link state and any wired clients reported by the controller. Non-PoE ports are visible but disabled. Missing client information is marked unreported. Client mapping uses the site statistics API where the controller and key permit it.
 

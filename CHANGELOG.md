@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.7.4
+
+1. Show the full console in all four README screenshots, including the failing camera filter and expanded MySQL check editor. [PR #36](https://github.com/StealthCat/PortWatch/pull/36)
+
 ## 1.7.3
 
 1. Refresh the README and console screenshots with a dry-run walkthrough, failure diagnosis and endpoint settings. [PR #35](https://github.com/StealthCat/PortWatch/pull/35)
