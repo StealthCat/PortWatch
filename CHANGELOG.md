@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.7.6
+
+1. Polish health check status badges and make long errors easier to read. [PR #38](https://github.com/StealthCat/PortWatch/pull/38)
+
 ## 1.7.5
 
 1. Name the failing checks and their results in Pushover failure alerts, and the checks that failed in restored alerts. [PR #37](https://github.com/StealthCat/PortWatch/pull/37)

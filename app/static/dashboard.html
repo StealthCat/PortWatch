@@ -22,8 +22,8 @@ function node(tag,text,cls){const n=document.createElement(tag);n.textContent=te
 function resultPill(state,label){
  const pill=node("span","","check-pill");
  pill.dataset.state=state;
- const icon=node("span",{passed:"✓",failed:"×",pending:"…"}[state],"check-icon");
- icon.setAttribute("aria-hidden","true");
+ const icon=node("span","","check-icon");
+ icon.append(artwork.icon(state==="pending"?"clock":state));
  pill.append(icon,node("span",label,"check-label"));
  return pill;
 }
@@ -130,7 +130,15 @@ function paint(){
  el("checks").replaceChildren(...d.checks.map(c=>{
   const row=node("tr",""),latest=node("td","","check-latest");
   latest.append(checkPill(c,false));
-  if(c.result&&c.result!=="ok"&&c.result!=="Pending")latest.append(node("small",c.result,"check-reason"));
+  if(c.result&&c.result!=="ok"&&c.result!=="Pending"){
+   const reason=node("small","","check-reason");
+   // Prefer word boundaries in exception names while keeping the original text copyable.
+   for(const part of c.result.split(/(?<=[a-z])(?=[A-Z])/)){
+    if(reason.hasChildNodes())reason.append(document.createElement("wbr"));
+    reason.append(part);
+   }
+   latest.append(reason);
+  }
   const name=node("td",service(c),"check-name");
   if(c.label&&c.label!==c.name)name.append(node("small",c.expected.startsWith("Protocol handshake")?"TCP "+c.name.split(" :").pop():c.label));
   const expected=node("td",c.expected.replace(/^Connected \+ some: /,"Contains ").replace(" + some: "," · contains "),"check-expected");
@@ -144,7 +152,8 @@ function paint(){
   const time=node("time",date.toDateString()===today?date.toLocaleTimeString():date.toLocaleString());
   time.dateTime=date.toISOString();const passed=msg.endsWith(" · ok");
   const check=d.checks.find(c=>msg===c.name+" · ok");
-  const marker=node("span",passed?"✓":"•");marker.className=passed?"success":"";
+  const marker=passed?artwork.icon("passed"):node("span","•");
+  if(passed)marker.classList.add("success");
   row.append(marker,time,node("span",passed&&check?service(check)+" passed":msg));return row;
  }));
  if(!d.events.length)el("events").append(node("li","No recent activity"));
