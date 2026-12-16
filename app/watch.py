@@ -739,8 +739,11 @@ def run_device(cfg, d, db, token, dashboard=None, resume=None):
                 dashboard.update(name, results, since, reserved, action)
                 dashboard.timers[name] = (failed, healthy)
                 try:
+                    labels = [check["name"] for check in dashboard.devices[name]["checks"]]
+                    failing = [(label, result) for label, result in zip(labels, results) if result != "ok"]
                     dashboard.integrations.observe(target, name, all(r == "ok" for r in results),
-                                                   bool(action and action.startswith("Controller accepted PoE cycle")))
+                                                   bool(action and action.startswith("Controller accepted PoE cycle")),
+                                                   failing)
                 except Exception:
                     # Alert bookkeeping must never stop the watchdog.
                     LOG.exception("%s alert state update failed", name)

@@ -109,6 +109,57 @@ class Features(unittest.TestCase):
             service.observe("t","radio",True,False)
             self.assertEqual(alerts(),[])
 
+    def test_alerts_name_the_checks(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            service=Integrations(str(Path(tmp)/"state"),"","")
+            service.save(dict(enabled=True,token="app",user="user",grace=5))
+            def alerts():
+                with closing(service.db()) as db, db:
+                    rows=[r[0] for r in db.execute("SELECT message FROM push_queue ORDER BY id")]
+                    db.execute("DELETE FROM push_queue")
+                return rows
+            # The failure names the failing check and its result; the passing check is left out.
+            service.observe("t","radio",False,False,[("TCP :22","timeout")])
+            self.assertEqual(alerts(),["radio: Endpoint check failed: TCP :22 (timeout)"])
+            # Another check failing later in the same outage is not a new alert, but is named on recovery.
+            service.observe("t","radio",False,False,[("HTTP /login","HTTP 500")])
+            service.observe("t","radio",False,True,[("TCP :22","timeout"),("HTTP /login","HTTP 500")])
+            service.observe("t","radio",True,False,[])
+            self.assertEqual(alerts(),["radio: UniFi accepted the PoE restart",
+                                       "radio: Endpoint restored after PoE restart: TCP :22, HTTP /login"])
+            # The next outage starts a fresh list.
+            service.observe("t","radio",False,False,[("DNS A example.com","DNS SERVFAIL")])
+            service.observe("t","radio",True,False,[])
+            self.assertEqual(alerts(),["radio: Endpoint check failed: DNS A example.com (DNS SERVFAIL)",
+                                       "radio: Endpoint restored: DNS A example.com"])
+            # Long lists are shortened.
+            many=[(f"TCP :{port}","timeout") for port in range(1,9)]
+            service.observe("t","radio",False,False,many)
+            service.observe("t","radio",True,False,[])
+            first,second=alerts()
+            self.assertTrue(first.endswith("TCP :5 (timeout) and 3 more"),first)
+            self.assertTrue(second.endswith("TCP :5 and 3 more"),second)
+
+    def test_monitor_reports_failing_checks_by_name(self):
+        import dashboard
+        import watch
+        cfg = watch.config(Path(__file__).parent / "fixtures" / "monitor.toml")
+        d = cfg["device"][0]
+        with tempfile.TemporaryDirectory() as tmp, patch.object(Integrations, "start"), \
+             patch.dict(os.environ, STATE_DB=str(Path(tmp) / "watch.sqlite")):
+            path = str(Path(tmp) / "db")
+            with closing(__import__("sqlite3").connect(path)) as db:
+                db.execute("CREATE TABLE incidents(target TEXT, mode TEXT, PRIMARY KEY(target, mode))")
+            board = dashboard.Dashboard(cfg)
+            names = [c["name"] for c in board.devices[d["name"]]["checks"]]
+            results = ["timeout"] + ["ok"] * (len(names) - 1)
+            board.integrations = MagicMock()
+            observe = board.integrations.observe
+            with patch.object(watch, "sample", side_effect=results), \
+                 patch.object(watch.time, "sleep", side_effect=StopIteration), self.assertRaises(StopIteration):
+                watch.monitor(cfg, d, path, None, board)
+            self.assertEqual(observe.call_args.args[2:], (False, False, [(names[0], "timeout")]))
+
     def test_login_throttle_is_per_source(self):
         with tempfile.TemporaryDirectory() as tmp:
             users = Accounts(Path(tmp) / "state")

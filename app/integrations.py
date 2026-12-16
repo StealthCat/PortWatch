@@ -13,6 +13,7 @@ from inventory import Inventory, api_problem
 from watch import client, controller_routes
 
 QUEUE_LIMIT = 200  # Pending alerts kept while delivery is failing.
+CHECKS_LISTED = 5  # Checks named in one alert before the rest are counted.
 MAX_TRIES = 30     # About a day of retries at the hourly ceiling.
 
 
@@ -43,8 +44,12 @@ class Integrations:
               CREATE TABLE IF NOT EXISTS push_queue(id INTEGER PRIMARY KEY, message TEXT, next REAL DEFAULT 0, tries INTEGER DEFAULT 0);
             """)
             # Whether this outage included an accepted PoE restart, so the recovery alert can say so.
-            if "restarted" not in [row[1] for row in db.execute("PRAGMA table_info(alert_state)")]:
+            columns = [row[1] for row in db.execute("PRAGMA table_info(alert_state)")]
+            if "restarted" not in columns:
                 db.execute("ALTER TABLE alert_state ADD COLUMN restarted INTEGER DEFAULT 0")
+            # The checks that failed during this outage (a JSON list), named again when it ends.
+            if "checks" not in columns:
+                db.execute("ALTER TABLE alert_state ADD COLUMN checks TEXT DEFAULT '[]'")
 
     def controller_client(self):
         return client(self.read_ca() if self.read_ca else "")
@@ -71,25 +76,39 @@ class Integrations:
             if not p["enabled"]:
                 db.execute("DELETE FROM push_queue")
 
-    def observe(self,endpoint,name,healthy,restarted):
+    def observe(self,endpoint,name,healthy,restarted,failing=()):
+        """Record one round. failing: (check name, result) for each check that did not pass."""
+        def listed(items):
+            items=list(items)
+            return ", ".join(items[:CHECKS_LISTED])+(f" and {len(items)-CHECKS_LISTED} more" if len(items)>CHECKS_LISTED else "")
         now=time.time()
         with closing(self.db()) as db,db:
             db.execute("BEGIN IMMEDIATE")
             enabled,grace=db.execute("SELECT enabled,grace FROM push_settings").fetchone()
-            old=db.execute("SELECT failed,deadline,restarted FROM alert_state WHERE endpoint=?",(endpoint,)).fetchone()
-            failed,deadline,cycled=old or (0,None,0)
+            old=db.execute("SELECT failed,deadline,restarted,checks FROM alert_state WHERE endpoint=?",(endpoint,)).fetchone()
+            failed,deadline,cycled,stored=old or (0,None,0,"[]")
+            try:
+                seen=[str(item) for item in json.loads(stored or "[]")]
+            except (ValueError, TypeError):
+                seen=[]
             messages=[]
             if not healthy and not failed:
-                messages.append("Endpoint check failed")
+                detail=listed(f"{check} ({result})" for check,result in failing)
+                messages.append("Endpoint check failed"+(": "+detail if detail else ""))
+            if not healthy:
+                # A different check can fail on a later round of the same outage.
+                seen+=[check for check,_ in failing if check not in seen]
             if restarted:
                 messages.append("UniFi accepted the PoE restart")
                 deadline=now+grace
                 cycled=1
             if healthy:
                 if failed:
-                    messages.append("Endpoint restored after PoE restart" if cycled else "Endpoint restored")
+                    messages.append(("Endpoint restored after PoE restart" if cycled else "Endpoint restored")
+                                    +(": "+listed(seen) if seen else ""))
                 deadline=None
                 cycled=0
+                seen=[]
             elif deadline is not None and now>=deadline:
                 messages.append(f"Endpoint still down after PoE restart ({grace}s recovery window)")
                 deadline=None
@@ -97,8 +116,8 @@ class Integrations:
                 db.executemany("INSERT INTO push_queue(message) VALUES(?)", [(f"{name}: {msg}",) for msg in messages])
                 # Keep the newest alerts if delivery has been failing for a long time.
                 db.execute("DELETE FROM push_queue WHERE id<=(SELECT max(id) FROM push_queue)-?",(QUEUE_LIMIT,))
-            db.execute("INSERT OR REPLACE INTO alert_state(endpoint,failed,deadline,restarted) VALUES(?,?,?,?)",
-                       (endpoint,not healthy,deadline,cycled))
+            db.execute("INSERT OR REPLACE INTO alert_state(endpoint,failed,deadline,restarted,checks) VALUES(?,?,?,?,?)",
+                       (endpoint,not healthy,deadline,cycled,json.dumps(seen[:64])))
 
     def request_check(self):
         if self.key and self.base:
