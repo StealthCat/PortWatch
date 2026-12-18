@@ -35,14 +35,15 @@ function checkPill(check, compact){
  return pill;
 }
 function renderEndpoint(button,device){
- if(button.rendered===device.status&&button.icon===device.icon)return;
- button.icon=device.icon;
+ const key=artwork.deviceIconKey(device.name,device.icon,device.checks);
+ if(button.rendered===device.status&&button.icon===key)return;
+ button.icon=key;
  button.rendered=device.status;
  const state={Healthy:"passed",Failing:"failed"}[device.status]||"pending";
  const label={passed:"Pass",failed:"Fail",pending:"Pending"}[state];
  const pill=resultPill(state,label);
  pill.title=device.status;
- button.replaceChildren(artwork.deviceIcon(device.name,device.icon),node("span",device.name),pill);
+ button.replaceChildren(artwork.icon(key),node("span",device.name),pill);
 }
 let selected,snapshot,filter="";
 const filters=document.querySelectorAll("[data-filter]");
@@ -113,7 +114,7 @@ function paint(){
   if(nav.children[index]!==b)nav.insertBefore(b,nav.children[index]||null);
   renderEndpoint(b,item);b.setAttribute("aria-pressed",item.name===selected)
  }
- el("title").replaceChildren(artwork.deviceIcon(d.name,d.icon),document.createTextNode(d.name));
+ el("title").replaceChildren(artwork.deviceIcon(d.name,d.icon,d.checks),document.createTextNode(d.name));
  el("checked").textContent=d.checked?"Last checked "+new Date(d.checked*1000).toLocaleTimeString():"Awaiting next check";
  el("status").replaceChildren(node("span",d.status,"badge "+d.status));
  el("summaryChecks").replaceChildren(...d.checks.map(c=>checkPill(c,true)));

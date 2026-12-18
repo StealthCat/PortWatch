@@ -336,7 +336,7 @@ function drawMenu(){
   meta.className="sr-only";
   item.title=meta.textContent;
   const dot=node("span");dot.className="dot";dot.role="img";
-  item.append(settingsUI.deviceIcon(d.name,d.icon),node("strong",d.name||"Unnamed endpoint"),meta,dot);
+  item.append(settingsUI.deviceIcon(d.name,d.icon,d.check),node("strong",d.name||"Unnamed endpoint"),meta,dot);
   if(isDirty(d)){item.classList.add("draft");meta.append(saved.has(d)?" · Unsaved changes":" · New endpoint")}
   item.onclick=()=>{selected=i;msg("");draw()};menu.append(item)});
  if(!menu.children.length&&ordered.length)menu.append(node("small","No matching endpoints"));

@@ -38,7 +38,7 @@ const artwork = (() => {
   return svg;
  }
  const types={disk:"Database / NAS",container:"Containers",home:"Home automation",radio:"Radio tower",
-  wifi:"Wireless",server:"Server / DNS",cube:"Appliance",network:"Switch",camera:"Camera",media:"Media",door:"Door",tool:"Workshop"};
+  wifi:"Wireless",server:"Server / DNS",clock:"NTP clock",cube:"Appliance",network:"Switch",camera:"Camera",media:"Media",door:"Door",tool:"Workshop"};
  const rules=[
   [/docker|container|podman/i,"container"],[/home[ _-]?assistant/i,"home"],
   [/meshbase[-_ ]?t|meshtastic|\bap\b|wi-?fi|access point/i,"wifi"],
@@ -47,8 +47,13 @@ const artwork = (() => {
   [/switch|router/i,"network"],[/camera|\bcam\b/i,"camera"],[/media|plex/i,"media"],
   [/door/i,"door"],[/workshop/i,"tool"]
  ];
- function deviceIcon(name,override){
-  return icon(Object.hasOwn(types,override)?override:rules.find(([re])=>re.test(name))?.[1]||"server");
+ function deviceIconKey(name,override,checks=[]){
+  if(Object.hasOwn(types,override))return override;
+  if(checks.some(check=>check.type==="ntp"))return "clock";
+  return rules.find(([re])=>re.test(name))?.[1]||"server";
  }
- return {icon,deviceIcon,types};
+ function deviceIcon(name,override,checks){
+  return icon(deviceIconKey(name,override,checks));
+ }
+ return {icon,deviceIcon,deviceIconKey,types};
 })();

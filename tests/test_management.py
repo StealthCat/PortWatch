@@ -7,6 +7,17 @@ import watch
 
 
 class SettingsTests(unittest.TestCase):
+    def test_ntp_clock_icon_survives_reload_without_resetting_monitoring(self):
+        cfg = watch.config(Path(__file__).with_name("fixtures") / "monitor.toml")
+        original = cfg["device"][0]
+        with tempfile.TemporaryDirectory() as tmp:
+            prefs = management.Preferences(Path(tmp) / "preferences.json")
+            edit = dict(original_name=original["name"], device=dict(original, icon="clock"))
+            prefs.save(dict(section="endpoint", config=edit, revision=0), cfg)
+            saved = management.Preferences(prefs.path).data["config"]["device"][0]
+            self.assertEqual(saved["icon"], "clock")
+            self.assertEqual(watch.fingerprint(saved), watch.fingerprint(original))
+
     def test_save_and_remove_one_endpoint(self):
         cfg = watch.config(Path(__file__).with_name("fixtures") / "monitor.toml")
         first = cfg["device"][0]
