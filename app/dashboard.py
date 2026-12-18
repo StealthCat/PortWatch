@@ -64,7 +64,7 @@ class Dashboard:
                 if "match" in c:
                     rule = c["match"]
                     expected += " + " + rule["mode"] + ": " + " | ".join(rule["patterns"])
-                checks.append(dict(name=name, label=label, expected=expected, result="Pending"))
+                checks.append(dict(type=c["type"], name=name, label=label, expected=expected, result="Pending"))
             self.devices[device["name"]] = dict(name=device["name"], icon=device.get("icon"), site=device["site_id"], switch=device["switch_id"],
                 port=device["port"], threshold=device["failure_seconds"], since=None, reserved=False,
                 status="Pending", resets_enabled=device.get("enabled", True), checks=checks, events=[])
