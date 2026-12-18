@@ -139,7 +139,7 @@ def validate(cfg):
             raise ValueError(f"{where}: name cannot be blank")
         where = f"device {d['name']!r}"
         if "icon" in d and need(d, "icon", str, where) not in (
-                "disk", "container", "home", "radio", "wifi", "server", "clock", "cube",
+                "disk", "container", "home", "radio", "wifi", "server", "dns", "clock", "cube",
                 "network", "camera", "media", "door", "tool"):
             raise ValueError(f"{where}: unknown endpoint icon")
         if "enabled" in d:

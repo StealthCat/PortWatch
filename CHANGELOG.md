@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.8.2
+
+1. Add a DNS globe to the endpoint icon picker and select it automatically for DNS checks unless an NTP check takes priority. [PR #41](https://github.com/StealthCat/PortWatch/pull/41)
+
 ## 1.8.1
 
 1. Show a clock automatically for endpoints with NTP checks and add NTP clock to the endpoint icon picker. [PR #40](https://github.com/StealthCat/PortWatch/pull/40)
