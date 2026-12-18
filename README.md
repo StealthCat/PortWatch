@@ -53,7 +53,7 @@ The camera on port 4 returned **503**. Its check expects **200**. The countdown 
 
 ## Manage endpoints
 
-In **Settings → Endpoints**, search by name or host. Select a device to review its switch port, checks and timing. **Automatic icon** shows a clock for endpoints with an NTP check and uses the name for other endpoints. Choose an icon such as **NTP clock** to override the automatic choice on both pages.
+In **Settings → Endpoints**, search by name or host. Select a device to review its switch port, checks and timing. **Automatic icon** shows a clock for NTP checks, then a globe for DNS checks. If neither check is present, PortWatch uses the endpoint name. Choose an icon such as **NTP clock** to override the automatic choice on both pages.
 
 ![Endpoint settings showing the Database host, switch port, automatic reset control and two health checks](docs/screenshots/endpoints-v1.7.4.png)
 
