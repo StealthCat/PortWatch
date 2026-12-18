@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.8.1
+
+1. Show a clock automatically for endpoints with NTP checks and add NTP clock to the endpoint icon picker. [PR #40](https://github.com/StealthCat/PortWatch/pull/40)
+
 ## 1.8.0
 
 1. Add NTP time checks with an optional maximum clock offset, available as protocol ntp or the NTP time (UDP) send preset. [PR #39](https://github.com/StealthCat/PortWatch/pull/39)
