@@ -127,7 +127,7 @@ Use **Test grab** before saving to see the actual status and response. Select re
 
 | Mode | Success condition |
 | --- | --- |
-| None | Base check alone (HTTP status, TCP connection or preset handshake, or DNS answer) |
+| None | Base check alone (HTTP status, TCP connection or preset handshake, DNS answer or NTP time) |
 | Some | Any listed literal occurs |
 | All | Every listed literal occurs, in any order |
 | Regex | One Python regular expression matches anywhere in the UTF-8 response |
@@ -171,6 +171,7 @@ Enter the **Hostname** once for the endpoint. Each check uses that address unles
 | HTTP or HTTPS | Protocol, path, optional port and expected status | The status matches and any response rule passes. |
 | TCP | Service port and optional request or preset | The service accepts the connection and satisfies any handshake and response rules. |
 | DNS | Query name and record type | The monitored DNS server returns an answer without an error. |
+| NTP | Optional port and maximum clock offset | The monitored time server answers and reports that it is synchronised. |
 
 In TOML, set `host` on `[[device]]`. Add a nested `[[device.check]]` for each service on that device. A check can supply its own `host` or `url`. The editor preserves overrides that differ from the endpoint address.
 
@@ -179,6 +180,8 @@ By default, each HTTP check issues a GET and expects an exact status, plus an op
 Each TCP check opens a connection, optionally sends a UTF-8 string (for example send = "PING\u005cr\u005cn" in TOML), and optionally waits for literal text in the first MiB of the response.
 
 Each DNS check (type = "dns") sends one query for `name` to the endpoint host, which must be the DNS server, on `port` (default 53) for `record` (A by default, also AAAA, CNAME, MX, NS, PTR, SOA, SRV or TXT). It passes when the server replies without an error code and with at least one answer record, so choose a name that server can resolve. The query goes over UDP, is resent each second until the timeout, and switches to TCP if the reply is truncated. A response rule matches against the answers written one per line, for example `example.com A 192.0.2.7`. Omit contains for status-only, connect-only or any-answer monitoring. Each probe has its own timeout_seconds, measured from the moment the probe starts work. A probe that cannot run, for example because of a malformed hostname, counts as a failed check. No proxy is used.
+
+Each NTP check (type = "ntp") sends one SNTP client request over UDP to the endpoint host, which must be the time server, on `port` (default 123), and resends it each second until the timeout. It passes when the server answers with stratum 1 to 15 and a set clock. A kiss-of-death reply, an unsynchronised leap indicator or stratum 16 fails. Set `max_offset_seconds` to also fail when the served time differs from the PortWatch host's clock by more than that many seconds; leave it unset if that clock is not itself kept in sync. A response rule matches against the reported `stratum`, `reference`, `time`, `offset_seconds`, `leap` and `version` lines. In the editor, choose protocol **ntp** or the **NTP time (UDP)** send preset.
 
 ### Failure timing
 

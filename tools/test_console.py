@@ -102,6 +102,15 @@ with sync_playwright() as pw:
     page.get_by_label("Service port").fill("1")
     page.get_by_role("button", name="Test grab").click()
     page.get_by_text("Test failed. Connection refused.", exact=False).wait_for()
+    # The NTP preset turns a TCP check into an NTP check, which is UDP and so times out here.
+    page.get_by_role("combobox", name="Protocol").select_option("tcp")
+    page.get_by_role("combobox", name="Send preset").select_option("NTP time (UDP)")
+    assert page.get_by_role("combobox", name="Protocol").input_value() == "ntp"
+    assert page.get_by_label("Service port").get_attribute("placeholder") == "123"
+    page.get_by_label("Maximum clock offset in seconds (optional)").fill("2.5")
+    page.get_by_label("Service port").fill("1")
+    page.get_by_role("button", name="Test grab").click()
+    page.get_by_text("Test failed.", exact=False).wait_for()
     page.get_by_role("combobox", name="Protocol").select_option("http")
     # The endpoint's host is entered once; the check only names its port and path.
     page.get_by_label("Hostname",exact=True).fill("portwatch")

@@ -189,6 +189,9 @@ def resolve_check(c, host=None):
         c.setdefault("host", host)
         c.setdefault("port", 53)
         c.setdefault("record", "A")
+    elif c.get("type") == "ntp":
+        c.setdefault("host", host)
+        c.setdefault("port", 123)
     elif c.get("type") == "http" and "url" not in c:
         c["url"] = check_url(c, host)
         for key in ("scheme", "port", "path"):
@@ -276,6 +279,19 @@ def validate_check(c, at="check", host=None):
         dns_name(need(c, "name", str, at), at)
         if "record" in c and need(c, "record", str, at) not in DNS_RECORDS:
             raise ValueError(f"{at}: record must be one of {', '.join(DNS_RECORDS)}")
+    elif kind == "ntp":
+        fields(c, "type timeout_seconds host port max_offset_seconds contains match")
+        if "port" in c:
+            positive(need(c, "port", int, at), "NTP port", 65535)
+        if "host" in c:
+            if not need(c, "host", str, at).strip():
+                raise ValueError("missing NTP server host")
+        elif not host:
+            raise ValueError("missing NTP server host")
+        if "max_offset_seconds" in c:
+            limit = c["max_offset_seconds"]
+            if isinstance(limit, bool) or not isinstance(limit, (int, float)) or not 0 < limit <= 86400:
+                raise ValueError(f"{at}: max_offset_seconds must be a number from above 0 to 86400")
     else:
         raise ValueError("unknown check type")
     if "wire" in c and (c["wire"] not in ("rdp-negotiate", *database_checks.NAMES) or "send" in c):
@@ -392,6 +408,69 @@ def dns_answers(data, question):
     return ("ok" if lines else "no DNS answer"), "\n".join(lines)
 
 
+NTP_EPOCH = 2208988800  # seconds from 1900-01-01 (NTP era 0) to 1970-01-01
+NTP_LEAP = ("none", "insert second", "delete second", "unsynchronised")
+
+
+def ntp_time(data):
+    """Read a 64-bit NTP timestamp as Unix seconds, placing era 0 values before 1968 in era 1."""
+    seconds, fraction = struct.unpack("!II", data)
+    if not seconds & 0x80000000:
+        seconds += 1 << 32
+    return seconds - NTP_EPOCH + fraction / 2**32
+
+
+def ntp_reply(data, sent, received, limit=None):
+    """Judge one server reply; return (result, text describing the time it served)."""
+    if len(data) < 48:
+        raise ValueError("malformed NTP reply")
+    leap, version, mode, stratum = data[0] >> 6, data[0] >> 3 & 7, data[0] & 7, data[1]
+    if mode != 4:
+        raise ValueError("not an NTP server reply")
+    if stratum == 0:
+        code = data[12:16].rstrip(b"\0").decode("ascii", "replace")
+        return f"NTP kiss-of-death {code}".rstrip(), f"kiss-of-death: {code}"
+    if stratum > 15 or leap == 3 or data[40:48] == bytes(8):
+        return "NTP server not synchronised", f"stratum: {stratum}\nleap: {NTP_LEAP[leap]}"
+    reference = data[12:16]
+    reference = reference.rstrip(b"\0").decode("ascii", "replace") if stratum == 1 else ".".join(map(str, reference))
+    arrived, left = ntp_time(data[32:40]), ntp_time(data[40:48])
+    offset = ((arrived - sent) + (left - received)) / 2
+    served = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(left))
+    text = (f"stratum: {stratum}\nreference: {reference}\ntime: {served}\n"
+            f"offset_seconds: {offset:+.3f}\nleap: {NTP_LEAP[leap]}\nversion: {version}")
+    if limit is not None and abs(offset) > limit:
+        return f"NTP offset {offset:+.3f}s over {limit:g}s", text
+    return "ok", text
+
+
+def ntp_query(c):
+    """Ask the endpoint's NTP server for the time; return (result, text).
+
+    One SNTP client request over UDP, resent each second until the timeout so one lost
+    datagram is not an outage. Replies must echo this request's transmit timestamp.
+    """
+    timeout, started = c["timeout_seconds"], time.monotonic()
+    family, _, _, _, address = socket.getaddrinfo(c["host"], c["port"], type=socket.SOCK_DGRAM)[0]
+    with socket.socket(family, socket.SOCK_DGRAM) as conn:
+        conn.connect(address)
+        while True:
+            left = timeout - (time.monotonic() - started)
+            if left <= 0:
+                raise TimeoutError("no NTP reply")
+            # The transmit timestamp is a random nonce, as RFC 8915 data minimisation suggests.
+            nonce, sent = os.urandom(8), time.time()
+            conn.send(b"\x23" + bytes(39) + nonce)
+            conn.settimeout(min(1, left))
+            try:
+                while True:
+                    data = conn.recv(1024)
+                    if data[24:32] == nonce:
+                        return ntp_reply(data, sent, time.time(), c.get("max_offset_seconds"))
+            except socket.timeout:
+                pass
+
+
 def dns_query(c):
     """Ask the endpoint's DNS server one question; return (result, answer text).
 
@@ -498,6 +577,11 @@ def capture(c, early=False):
         if result == "ok" and not matches(c, text):
             result = "response pattern missing"
         return dict(status=None, text=text[:16384], truncated=len(text) > 16384, result=result)
+    if c["type"] == "ntp":
+        result, text = ntp_query(c)
+        if result == "ok" and not matches(c, text):
+            result = "response pattern missing"
+        return dict(status=None, text=text, truncated=False, result=result)
     if c["type"] == "http":
         with open_http(c) as response:
             status = response.code
@@ -546,7 +630,7 @@ def capture(c, early=False):
 
 
 def probe(c):
-    if c.get("wire") in database_checks.NAMES or "match" in c or c["type"] == "dns" or (c.get("contains") and (c.get("method") == "HEAD" or c.get("include_headers"))):
+    if c.get("wire") in database_checks.NAMES or "match" in c or c["type"] in ("dns", "ntp") or (c.get("contains") and (c.get("method") == "HEAD" or c.get("include_headers"))):
         return capture(c, early=True)["result"]
     needle = c.get("contains", "").encode()
     timeout = c["timeout_seconds"]

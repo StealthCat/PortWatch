@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.8.0
+
+1. Add NTP time checks with an optional maximum clock offset, available as protocol ntp or the NTP time (UDP) send preset. [PR #39](https://github.com/StealthCat/PortWatch/pull/39)
+
 ## 1.7.6
 
 1. Polish health check status badges and make long errors easier to read. [PR #38](https://github.com/StealthCat/PortWatch/pull/38)

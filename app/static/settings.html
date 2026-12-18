@@ -82,7 +82,7 @@ async function request(path,body){
  return response.status===204?null:response.json()
 }
 const guarded=fn=>async()=>{try{await fn()}catch(e){msg(e.message,"error")}};
-function blankCheck(kind="tcp"){return kind==="dns"?{type:"dns",name:"",record:"A",timeout_seconds:5}:kind==="tcp"?{type:"tcp",port:22,timeout_seconds:5}:{type:"http",scheme:kind,path:"/",status:200,timeout_seconds:5}}
+function blankCheck(kind="tcp"){return kind==="dns"?{type:"dns",name:"",record:"A",timeout_seconds:5}:kind==="ntp"?{type:"ntp",timeout_seconds:5}:kind==="tcp"?{type:"tcp",port:22,timeout_seconds:5}:{type:"http",scheme:kind,path:"/",status:200,timeout_seconds:5}}
 // One host per endpoint. Checks saved with their own address adopt it when they all agree; others keep theirs.
 function checkHost(c){if(c.type!=="http")return c.host||"";try{return new URL(c.url).hostname.replace(/^\[|\]$/g,"")}catch{return ""}}
 function adoptHost(d){
@@ -104,6 +104,7 @@ const binaryPresets={
 };
 function checkSummary(c,d){
  if(c.type==="dns")return ["DNS",(c.host?c.host+" · ":"")+(c.record||"A")+" "+(c.name||"(no name)")+(c.port?" · port "+c.port:""),c.match?c.match.mode+" match":c.contains?"contains text":"any answer"].join(" · ");
+ if(c.type==="ntp")return ["NTP",(c.host?c.host+" · ":"")+"time"+(c.port?" · port "+c.port:""),c.max_offset_seconds?"within "+c.max_offset_seconds+" s":"",c.match?c.match.mode+" match":c.contains?"contains text":"synchronised"].filter(Boolean).join(" · ");
  const own=c.type==="tcp"?c.host:c.url;
  const where=c.type==="tcp"?(own?own+":":"port ")+c.port:own||c.scheme.toUpperCase()+(c.port?" port "+c.port:"")+" "+(c.path||"/");
  const preset=Object.keys(binaryPresets).find(k=>binaryPresets[k][1]===c.wire);
@@ -136,7 +137,7 @@ function addCheck(parent,d,c,i){
  }
  describeCheck();box.addEventListener("input",describeCheck);
  const kind={type:c.type!=="http"?c.type:c.scheme||(c.url?.startsWith("https")?"https":"http")};
- field(grid,kind,"type","Protocol",{choices:["tcp","http","https","dns"],onchange:()=>{
+ field(grid,kind,"type","Protocol",{choices:["tcp","http","https","dns","ntp"],onchange:()=>{
   // Switching between HTTP and HTTPS keeps the check; other switches start a fresh one.
   if(c.type==="http"&&kind.type.startsWith("http"))switchWebScheme(c,kind.type);else d.check[d.check.indexOf(c)]=blankCheck(kind.type);draw()}});
  if(c.type==="tcp"){if("host" in c)field(grid,c,"host","Host override");field(grid,c,"port","Service port",{number:true});const presets={
@@ -148,7 +149,13 @@ function addCheck(parent,d,c,i){
  const wirePreset=Object.keys(binaryPresets).find(k=>binaryPresets[k][1]===c.wire);
  const active=wirePreset||Object.keys(presets).find(k=>presets[k][1]&&presets[k][0]===c.port&&presets[k][1]===c.send)||"Custom";
  const choice={preset:active};
- field(grid,choice,"preset","Send preset",{choices:["Custom","HTTPS GET","HTTPS HEAD",...Object.keys(presets),...Object.keys(binaryPresets)],onchange:()=>{
+ field(grid,choice,"preset","Send preset",{choices:["Custom","HTTPS GET","HTTPS HEAD",...Object.keys(presets),"NTP time (UDP)",...Object.keys(binaryPresets)],onchange:()=>{
+ if(choice.preset==="NTP time (UDP)"){
+   // NTP runs over UDP, so the preset becomes an NTP check rather than a TCP request.
+   const ntp={...blankCheck("ntp"),timeout_seconds:c.timeout_seconds};
+   if("host" in c)ntp.host=c.host;
+   d.check[i]=ntp;draw();return;
+ }
  if(choice.preset.startsWith("HTTPS ")){
    const web={...blankCheck("https"),method:choice.preset.split(" ")[1],include_headers:true,timeout_seconds:c.timeout_seconds};
    if(c.host && c.host!==d.host){
@@ -168,6 +175,10 @@ function addCheck(parent,d,c,i){
   if(!c.record)c.record="A";field(grid,c,"record","Record type",{choices:["A","AAAA","CNAME","MX","NS","PTR","SOA","SRV","TXT"]});
   field(grid,c,"port","Service port",{number:true,optional:true,placeholder:"53"});
   grid.append(node("small","Asks the endpoint host this question. Healthy means it answers with at least one record."))}
+ else if(c.type==="ntp"){if("host" in c)field(grid,c,"host","Host override");
+  field(grid,c,"port","Service port",{number:true,optional:true,placeholder:"123"});
+  field(grid,c,"max_offset_seconds","Maximum clock offset in seconds (optional)",{number:true,optional:true,placeholder:"any"});
+  grid.append(node("small","Asks the endpoint host for the time over UDP. Healthy means a synchronised NTP server answers; set a maximum offset to also compare its clock with PortWatch's."))}
  else{if("url" in c)field(grid,c,"url","URL including optional port");
   else{field(grid,c,"port","Service port",{number:true,optional:true,placeholder:c.scheme==="https"?"443":"80"});field(grid,c,"path","Path")}
   const request={method:c.method||"GET"};

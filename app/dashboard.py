@@ -48,6 +48,12 @@ class Dashboard:
                     name = f"DNS {c['record']} {c['name']}"
                     label = f"DNS {c['record']}"
                     expected = "Answered"
+                elif c["type"] == "ntp":
+                    name = f"NTP :{c['port']}"
+                    label = "NTP" if c["port"] == 123 else f"NTP {c['port']}"
+                    expected = "Time served"
+                    if "max_offset_seconds" in c:
+                        expected += f" · within {c['max_offset_seconds']:g} s"
                 else:
                     service = database_checks.NAMES.get(c.get("wire"), "TCP")
                     name = f"{service} :{c['port']}"
