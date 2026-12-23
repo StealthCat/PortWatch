@@ -131,6 +131,12 @@ with sync_playwright() as pw:
     assert page.get_by_label("Patterns (one per line, or one regex)").input_value() == "PortWatch"
     page.once("dialog", lambda dialog: dialog.accept())
     page.goto(base+"/")
+    assert page.evaluate("""() => {
+        const dns = [{type:"dns"}];
+        return artwork.deviceIcon("Router", "", dns).dataset.icon === "dns"
+            && artwork.deviceIconKey("Router", "server", dns) === "server"
+            && artwork.deviceIconKey("Router", "", [...dns, {type:"ntp"}]) === "clock";
+    }""")
     for name,path in [("overview","/"),("settings","/settings"),("accounts","/settings/accounts"),("certificates","/settings/tls"),("login","/login")]:
         for width in [1440,390]:
             page.set_viewport_size(dict(width=width,height=900))

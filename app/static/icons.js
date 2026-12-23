@@ -9,6 +9,7 @@ const artwork = (() => {
   bolt:"M14 1 4 14h7l-1 9 10-13h-7z",
   passed:"M5 12.5 10 17.5 19 7",
   failed:"M6.5 6.5 17.5 17.5M17.5 6.5 6.5 17.5",
+  dns:"M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M2 12h20M12 2c-5.5 5-5.5 15 0 20 5.5-5 5.5-15 0-20Z",
   clock:"M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M12 6v6l4 2",
   sliders:"M2 6h4m4 0h12M2 18h12m4 0h4M10 6a2 2 0 1 1-4 0 2 2 0 1 1 4 0m8 12a2 2 0 1 1-4 0 2 2 0 1 1 4 0",
   gear:"M10 2h4l1 3 2 1 3-1 2 4-2 2v2l2 2-2 4-3-1-2 1-1 3h-4l-1-3-2-1-3 1-2-4 2-2v-2L2 9l2-4 3 1 2-1zM16 12a4 4 0 1 1-8 0 4 4 0 1 1 8 0",
@@ -38,7 +39,7 @@ const artwork = (() => {
   return svg;
  }
  const types={disk:"Database / NAS",container:"Containers",home:"Home automation",radio:"Radio tower",
-  wifi:"Wireless",server:"Server / DNS",clock:"NTP clock",cube:"Appliance",network:"Switch",camera:"Camera",media:"Media",door:"Door",tool:"Workshop"};
+  wifi:"Wireless",server:"Server",dns:"DNS",clock:"NTP clock",cube:"Appliance",network:"Switch",camera:"Camera",media:"Media",door:"Door",tool:"Workshop"};
  const rules=[
   [/docker|container|podman/i,"container"],[/home[ _-]?assistant/i,"home"],
   [/meshbase[-_ ]?t|meshtastic|\bap\b|wi-?fi|access point/i,"wifi"],
@@ -50,6 +51,7 @@ const artwork = (() => {
  function deviceIconKey(name,override,checks=[]){
   if(Object.hasOwn(types,override))return override;
   if(checks.some(check=>check.type==="ntp"))return "clock";
+  if(checks.some(check=>check.type==="dns"))return "dns";
   return rules.find(([re])=>re.test(name))?.[1]||"server";
  }
  function deviceIcon(name,override,checks){
