@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from tls_settings import DEFAULT, Settings
+from tls_settings import DEFAULT, Settings, validate_ca_pem
 
 
 @unittest.skipUnless(shutil.which("openssl"), "OpenSSL CLI required")
@@ -20,6 +20,8 @@ class CertificateTests(unittest.TestCase):
                             "-subj","/CN=watch.example.test","-addext","subjectAltName=DNS:watch.example.test",
                             "-keyout",str(key),"-out",str(cert)],check=True,capture_output=True)
             s = Settings(folder)
+            bundle = cert.read_text() + "\n" + cert.read_text()
+            self.assertEqual(validate_ca_pem(bundle), bundle.strip())
             data = dict(DEFAULT,enabled=True,hostname="watch.example.test",mode="uploaded",
                         certificate=cert.read_text(),private_key=key.read_text())
             s.save(data)
