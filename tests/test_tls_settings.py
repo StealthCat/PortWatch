@@ -15,6 +15,7 @@ class TlsSettingsTests(unittest.TestCase):
             footer = "-----END CERTIFICATE-----"
             for chain in (header + "\t" * 65536 + footer,
                           header + "\nA" + " " * 65536,
+                          header + "\nAA==\n" + footer + "\n" + header + "\n!\n" + footer,
                           header + "\nAA==\n" + footer + "\n-----BEGIN PRIVATE KEY-----"):
                 with self.assertRaisesRegex(ValueError, "Expected PEM certificates only"):
                     settings.save(dict(config, root=chain))

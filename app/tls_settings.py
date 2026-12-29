@@ -17,10 +17,8 @@ from urllib.parse import urlsplit
 DEFAULT_CA = "https://acme-v02.api.letsencrypt.org/directory"
 DEFAULT = dict(enabled=False, hostname="", directory=DEFAULT_CA, root="")
 HOST = re.compile(r"(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
-# Require the first base64 character so the header and body cannot compete for whitespace.
-CERT = re.compile(
-    r"(?:-----BEGIN CERTIFICATE-----\s+[A-Za-z0-9+/][A-Za-z0-9+/=\s]*-----END CERTIFICATE-----\s*)+"
-)
+CERT_BEGIN = "-----BEGIN CERTIFICATE-----"
+CERT_END = "-----END CERTIFICATE-----"
 
 
 def validate(data):
@@ -42,20 +40,36 @@ def validate(data):
     return dict(enabled=data["enabled"], hostname=host, directory=ca, root=pem)
 
 
+def certificate_blocks(pem):
+    """Split a certificate-only bundle in one pass. OpenSSL validates the contents."""
+    parts = pem.split(CERT_END)
+    if parts.pop().strip():
+        return []
+    blocks = []
+    for part in parts:
+        block = part.strip()
+        if not block.startswith(CERT_BEGIN):
+            return []
+        body = block[len(CERT_BEGIN):]
+        if not body[:1].isspace() or not re.fullmatch(r"[A-Za-z0-9+/][A-Za-z0-9+/=\s]*", body.strip(), re.ASCII):
+            return []
+        blocks.append(block + "\n" + CERT_END)
+    return blocks
+
+
 def validate_ca_pem(value):
     if not isinstance(value, str):
         raise ValueError("Expected a PEM certificate")
     pem = value.strip()
     if pem:
-        if not CERT.fullmatch(pem):
+        blocks = certificate_blocks(pem)
+        if not blocks:
             raise ValueError("Expected PEM certificates only")
-        for block in pem.split("-----END CERTIFICATE-----"):
-            if block.strip():
-                try:
-                    ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT).load_verify_locations(
-                        cadata=block.strip() + "\n-----END CERTIFICATE-----")
-                except (ssl.SSLError, ValueError) as exc:
-                    raise ValueError("Invalid CA certificate") from exc
+        for block in blocks:
+            try:
+                ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT).load_verify_locations(cadata=block)
+            except (ssl.SSLError, ValueError) as exc:
+                raise ValueError("Invalid CA certificate") from exc
     return pem
 
 
@@ -109,7 +123,7 @@ class Settings:
                 if not settings["enabled"]:
                     raise ValueError("Enable HTTPS to use a certificate")
                 if chain or key:
-                    if not isinstance(chain,str) or not isinstance(key,str) or not CERT.fullmatch(chain.strip()):
+                    if not isinstance(chain,str) or not isinstance(key,str) or not certificate_blocks(chain):
                         raise ValueError("Select a PEM certificate chain and its private key")
                     with tempfile.TemporaryDirectory(dir=self.folder) as tmp:
                         pem, secret = Path(tmp)/"chain.pem", Path(tmp)/"key.pem"
@@ -224,7 +238,7 @@ def certificate_expiry(leaf):
 
 
 def cert_der(chain):
-    first = chain.split("-----END CERTIFICATE-----",1)[0].strip()+"\n-----END CERTIFICATE-----"
+    first = chain.split(CERT_END, 1)[0].strip() + "\n" + CERT_END
     return ssl.PEM_cert_to_DER_cert(first)
 
 
