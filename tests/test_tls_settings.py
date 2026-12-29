@@ -6,6 +6,22 @@ from tls_settings import DEFAULT, Settings
 
 
 class TlsSettingsTests(unittest.TestCase):
+    def test_malformed_chains_leave_saved_settings_intact(self):
+        with tempfile.TemporaryDirectory() as folder:
+            settings = Settings(folder)
+            original = settings.read()
+            config = dict(DEFAULT, enabled=True, hostname="watch.example.net")
+            header = "-----BEGIN CERTIFICATE-----"
+            footer = "-----END CERTIFICATE-----"
+            for chain in (header + "\t" * 65536 + footer,
+                          header + "\nA" + " " * 65536,
+                          header + "\nAA==\n" + footer + "\n-----BEGIN PRIVATE KEY-----"):
+                with self.assertRaisesRegex(ValueError, "Expected PEM certificates only"):
+                    settings.save(dict(config, root=chain))
+                with self.assertRaisesRegex(ValueError, "Select a PEM certificate chain"):
+                    settings.save(dict(config, mode="uploaded", certificate=chain, private_key="invalid"))
+                self.assertEqual(settings.read(), original)
+
     def test_update_restart_and_disable(self):
         with tempfile.TemporaryDirectory() as folder:
             settings = Settings(folder, 8443)

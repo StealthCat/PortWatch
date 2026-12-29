@@ -17,7 +17,10 @@ from urllib.parse import urlsplit
 DEFAULT_CA = "https://acme-v02.api.letsencrypt.org/directory"
 DEFAULT = dict(enabled=False, hostname="", directory=DEFAULT_CA, root="")
 HOST = re.compile(r"(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
-CERT = re.compile(r"(?:-----BEGIN CERTIFICATE-----\s+[a-zA-Z0-9+/=\s]+-----END CERTIFICATE-----\s*)+")
+# Require the first base64 character so the header and body cannot compete for whitespace.
+CERT = re.compile(
+    r"(?:-----BEGIN CERTIFICATE-----\s+[A-Za-z0-9+/][A-Za-z0-9+/=\s]*-----END CERTIFICATE-----\s*)+"
+)
 
 
 def validate(data):
@@ -177,6 +180,7 @@ class Settings:
         try:
             # Probe the local Caddy container. Private issuers need not be in the OS trust store.
             context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+            context.minimum_version = ssl.TLSVersion.TLSv1_2
             context.check_hostname = False
             context.verify_mode = ssl.CERT_NONE
             with socket.create_connection(("caddy",443),timeout=3) as conn:

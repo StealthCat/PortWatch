@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.8.3
+
+1. Prevent slow validation of malformed CA and certificate uploads and require TLS 1.2 or newer for the dashboard HTTPS readiness check. [PR #42](https://github.com/StealthCat/PortWatch/pull/42)
+
 ## 1.8.2
 
 1. Add a DNS globe to the endpoint icon picker and select it automatically for DNS checks unless an NTP check takes priority. [PR #41](https://github.com/StealthCat/PortWatch/pull/41)
